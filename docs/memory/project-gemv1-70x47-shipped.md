@@ -1,12 +1,21 @@
 ---
 name: project-gemv1-70x47-shipped
-description: The GEMv1 controller shrink landed at 70x47 mm clean; where the board is and the one electrical item still open
+description: "The Aug 2026 GEMv1 shrink to 70x47 - SUPERSEDED: the shipped board is EXP3 at 76x53 with an octal buffer; kept for the shrink method and the 3 necked Power trunks"
 metadata: 
   node_type: memory
   type: project
   originSessionId: 856dd879-5a4b-4102-aab5-c77236bdc770
   modified: 2026-08-17T04:24:39.189Z
 ---
+
+> **SUPERSEDED FOR THE SHIPPED BOARD — read this first.** The delivered
+> `GEM-FAB-latest.zip` `1-GEMv1/` is the **EXP3** lineage: **76 x 53 mm, 4 layers**,
+> U5 = **74AHCT541 octal** (TSSOP-20, C50989), 102 footprints. Measured off the
+> shipped `GEMv1-Edge_Cuts.gbr` on 2026-10-04. The 70 x 47 board below is the
+> earlier 4-channel c70 revision and is **not** what ships — quoting its size or
+> its quad 74AHCT125 as current produced four wrong facts in the repo docs once.
+> Project folder for the shipped board: `C:/KiCadProjects/GEMv1_EXP3B`.
+> See [[project-gem-exp3-controller]].
 
 **Owner decided 2026-08-17: 70 x 47 mm is the accepted size. Stop shrinking.**
 66 x 45 was only to be pursued if it was already nearly done; it was not.

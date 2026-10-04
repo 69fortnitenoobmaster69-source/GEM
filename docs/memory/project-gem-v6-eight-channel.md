@@ -1,6 +1,6 @@
 ---
 name: project-gem-v6-eight-channel
-description: "Sep 20 2026: firmware retargeted from 2x784 V4 panels to 2x1825 V6, all 8 LED channels driven by a new LCD_CAM i80 parallel backend; the quiescent floor more than doubled"
+description: "Sep 20 2026: firmware retargeted from 2x784 V4 panels to 2x1825 V6, all 8 LED channels live; SHIPPED BACKEND IS RMT IN TWO PASSES OF FOUR, not the LCD_CAM i80 designed below; the quiescent floor more than doubled"
 metadata: 
   node_type: memory
   type: project

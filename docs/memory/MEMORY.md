@@ -32,7 +32,7 @@
 - [KiCad file parsing gotchas](reference-kicad-file-parsing.md) — F.CrtYd not F.Courtyard, and KiCad 10 segments carry (net "NAME"); both fail silently as zeros
 - [Windows locked = no automation](reference-windows-locked-automation.md) — one lock causes three misleading "access denied" errors; check LogonUI first
 - [GEMv1 rev2](project-gemv1-rev2.md) — pull-downs + inductor moves + charger deleted; 4-layer gerbers fixed; 4 GND fragments and the USB pair still open
-- [GEMv1 shipped at 70x47](project-gemv1-70x47-shipped.md) — owner accepted 70x47 (−39.1%), clean board path, and the 3 Power trunks still at signal width
+- [GEMv1 70x47 (SUPERSEDED)](project-gemv1-70x47-shipped.md) — shipped board is EXP3 at 76x53 with an octal 74AHCT541; this is the older c70 revision
 - [PCB router geometry traps](reference-pcb-router-geometry-traps.md) - the segment-crosses-rectangle bug that let a hand-rolled clearance check pass 33 shorts
 - [Freerouting traps](reference-freerouting-traps.md) — -mp 100 is what fills the inner layers; the "power plane" message is noise; DSN/SES differ 10x in units
 - [Trapped pads](reference-kicad-trapped-pads.md) — move the part onto the net, delete redundant loops, and the grid resolutions that invent trapped pads
@@ -58,7 +58,7 @@
 - [GEM enclosures](project-gem-enclosures.md) — cases live in UNSAVED Untitled docs; battery case now 153x67x19 for one 1260100 cell; side vents are sealed voids
 - [GEM fab pass Sep 21](project-gem-fab-sep21.md) — all 3 boards DRC/ERC/parity 0, FAB zip rebuilt in place; the 2 accepted DFM notes and where the verifiers live
 - [Delivered zips are the truth](project-gem-delivered-zips-are-truth.md) — open dad\*-latest.zip FIRST; C:\KiCadProjects GEM_firmware/gem_app is a stale fork
-- [GEM V6 eight channels](project-gem-v6-eight-channel.md) — 2x1825 panels, all 8 lanes via LCD_CAM i80; the quiescent floor more than doubled
+- [GEM V6 eight channels](project-gem-v6-eight-channel.md) — 2x1825 panels, all 8 lanes on RMT in TWO PASSES (i80 was designed, not shipped); quiescent floor doubled
 - [GEM fw panel_map + Bench](project-gem-fw-panelmap-bench.md) — firmware decoupled from eye artwork, all tests green; live app→fw→panel bench artifact
 - [Tone band spacing](reference-gem-tone-band-spacing.md) — bands tile instead of overlapping; pitch tops out near 7 faces; the sensors belong to the firmware
 - [Freerouting/KiCad DSN](reference-freerouting-kicad-dsn.md) — layers export as signal so it routes through your planes; protect makes it worse; stitch grounds first
