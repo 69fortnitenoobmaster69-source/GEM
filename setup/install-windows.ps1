@@ -105,7 +105,8 @@ if (-not $SkipMcp) {
     $patchDir = Join-Path $PSScriptRoot "kicad-mcp-patches"
 
     $servers = @(
-        @{ dir="mixelpixx__KiCAD-MCP-Server";   url="https://github.com/mixelpixx/KiCAD-MCP-Server";     commit="d35dd01342c2ee6adbcd4522c60e0a8ac339f35f"; node=$true; patch=$true },
+        # The FORK already contains the 23 custom tools - no patch, nothing to lose
+        @{ dir="mixelpixx__KiCAD-MCP-Server";   url="https://github.com/69fortnitenoobmaster69-source/kicad-mcp-gem"; commit=""; node=$true; patch=$false },
         @{ dir="MJP-Sys__kicad-mcp-server";     url="https://github.com/MJP-Sys/kicad-mcp-server";       commit="1647c28"; node=$true; patch=$false },
         @{ dir="Seeed-Studio__kicad-mcp-server";url="https://github.com/Seeed-Studio/kicad-mcp-server";  commit="1adf313"; node=$false; patch=$false }
     )
@@ -117,7 +118,7 @@ if (-not $SkipMcp) {
 
         git clone $s.url $p
         Push-Location $p
-        git checkout $s.commit 2>$null
+        if ($s.commit) { git checkout $s.commit 2>$null }
 
         if ($s.patch) {
             $pf = Join-Path $patchDir "mixelpixx-custom-tools.patch"
@@ -140,11 +141,13 @@ if (-not $SkipMcp) {
             npm install
             npm run build 2>$null
             # this server imports its Python deps from its OWN python\ folder
-            if (Test-Path "pythonequirements.txt") {
-                python -m pip install --target python -r pythonequirements.txt | Out-Null
+            if (Test-Path "python
+equirements.txt") {
+                python -m pip install --target python -r python
+equirements.txt | Out-Null
             }
-            python -m pip install --target python pymupdf pynng kicad-python jsonschema `
-                                                  pydantic requests python-dotenv protobuf sexpdata | Out-Null
+            python -m pip install --target python pymupdf pynng kicad-python kicad-skip jsonschema `
+                                                  pydantic requests python-dotenv protobuf sexpdata typing-extensions | Out-Null
             Say "vendored the Python deps into python\"
         } else {
             python -m venv .venv

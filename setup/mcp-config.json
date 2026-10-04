@@ -66,7 +66,7 @@
     "complete_inventory": "docs/TOOLS.md lists EVERY program, MCP server, OAuth connector and skill - including the ones not in this file because they are built into Claude or need you to sign in.",
     "built_in_no_config": "Claude Browser, Claude in Chrome, computer-use, terminal, visualize, mcp-registry and scheduled-tasks ship with Claude. Nothing to configure.",
     "oauth_connectors": "GitHub, Figma, Gmail, Semrush, Notion, Slack, Linear, Canva, BigQuery, Amplitude, Atlassian, Hex, Intercom, Asana, Datadog, PagerDuty, HubSpot, Klaviyo, Ahrefs, Similarweb, Supermetrics - sign in via claude.ai connector settings or /mcp. An assistant cannot do this for you.",
-    "mixelpixx_is_patched": "The kicad-mixelpixx server is MODIFIED: 13 files, +2032 lines, adding 23 tools (get_unconnected_items, run_dfm, can_place_via, calc_trace_width, import_gerber, diff_boards ...). setup/install-windows.ps1 clones commit d35dd01 and applies setup/kicad-mcp-patches/mixelpixx-custom-tools.patch. Without it those tools do not exist.",
+    "mixelpixx_is_patched": "SOLVED: clone the FORK https://github.com/69fortnitenoobmaster69-source/kicad-mcp-gem - it already contains the 23 custom tools (get_unconnected_items, run_dfm, can_place_via, calc_trace_width, import_gerber, diff_boards ...). No patch to apply. The patch in setup/kicad-mcp-patches/ is only a fallback.",
     "two_config_files": "Claude Desktop reads %APPDATA%/Claude/claude_desktop_config.json; Claude Code reads ~/.claude.json. They are separate and can drift."
   }
 }

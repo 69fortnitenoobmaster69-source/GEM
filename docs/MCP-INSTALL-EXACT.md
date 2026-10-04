@@ -52,7 +52,22 @@ All three live under `%USERPROFILE%\kicad-mcp-servers\`.
 
 ---
 
-## 2a. mixelpixx — the PRIMARY server, and the one that is modified
+## 2a. mixelpixx — the PRIMARY server
+
+> **Use the fork. It already contains the 23 tools — there is no patch to apply
+> and nothing to lose on an upstream pull.**
+>
+> ```powershell
+> git clone https://github.com/69fortnitenoobmaster69-source/kicad-mcp-gem mixelpixx__KiCAD-MCP-Server
+> cd mixelpixx__KiCAD-MCP-Server
+> npm install ; npm run build
+> python -m pip install --target python -r pythonequirements.txt
+> python -m pip install --target python pymupdf pynng kicad-python kicad-skip `
+>         jsonschema pydantic requests python-dotenv protobuf sexpdata typing-extensions
+> ```
+>
+> The patch below is the fallback, kept in case the fork is ever unavailable.
+
 
 **13 tracked files changed, +2032 / −142 lines**, adding **23 tools** that
 upstream does not have:

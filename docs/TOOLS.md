@@ -37,7 +37,7 @@ Template: `setup/mcp-config.json` → install with `setup/fix-mcp-paths.py --wri
 
 | server | for | source |
 |---|---|---|
-| **kicad-mixelpixx** **[GEM]** | **PRIMARY.** All PCB work | <https://github.com/mixelpixx/KiCAD-MCP-Server> |
+| **kicad-mixelpixx** **[GEM]** | **PRIMARY.** All PCB work | **fork: <https://github.com/69fortnitenoobmaster69-source/kicad-mcp-gem>** (upstream: mixelpixx/KiCAD-MCP-Server) |
 | **kicad-mjp** **[GEM]** | second KiCad server | <https://github.com/MJP-Sys/kicad-mcp-server> |
 | **kicad** (Seeed) **[GEM]** | netlist/schematic analysis, pin conflicts | <https://github.com/Seeed-Studio/kicad-mcp-server> |
 | **blender** **[GEM]** | 3D via `uvx blender-mcp` + Blender add-on | <https://github.com/ahujasid/blender-mcp> |
@@ -46,6 +46,8 @@ Template: `setup/mcp-config.json` → install with `setup/fix-mcp-paths.py --wri
 | **Autodesk Fusion** **[GEM]** | enclosures | add-in, see below |
 
 > **Exact install steps for all of this: [`MCP-INSTALL-EXACT.md`](MCP-INSTALL-EXACT.md)**
+>
+> **SOLVED — the fork at <https://github.com/69fortnitenoobmaster69-source/kicad-mcp-gem> contains all 23 tools.** Clone that, not upstream.
 >
 > **kicad-mixelpixx carries LOCAL MODIFICATIONS.** A fresh clone does **not**
 > have `get_board_2d_view` region crop, `check_route_path`, `can_place_via`,
