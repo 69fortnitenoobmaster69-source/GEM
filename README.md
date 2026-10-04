@@ -45,6 +45,7 @@ docs/             how to work on this
   START-HERE.md         read order for a fresh assistant
   product/              PRODUCT-HISTORY.md - where the idea came from (history ONLY)
   system/               what each board, the firmware and the app actually do
+                        PROGRAM-MAP.md - every file + the GPIO-to-LED trace
   CLAUDE.md             the PCB playbook: 12 steps, 130 checks, thermal method
   KICAD_AI_GUIDE.md     which MCP tool to reach for, per task
   SETUP.md              what to install, with download links

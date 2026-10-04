@@ -18,7 +18,7 @@ a head. Everything a wearer or installer does that is not wearing the thing.
 shared/   the protocol, and a simulated board.  ONE copy.
 web/      the browser app (Vite + React). Reaches shared/ via the @shared alias.
 tools/    cross-language tests. Run by the FIRMWARE's test suite.
-native/   the React Native app, when built. Imports the same shared/.
+native/   the React Native app, WHEN BUILT - not in the deliverable yet.
 ```
 
 > There used to be two app deliverables with four identical files hand-copied

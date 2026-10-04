@@ -1,7 +1,11 @@
 # GEMPack1 — the battery board
 
-**48.1 × 30.1 mm**. Fab files in `deliverables/GEM-FAB-latest.zip` under
-`2-battery-GEMPack1/`.
+**48 × 30 mm**, 2-layer 1.6 mm FR4. Fab files in
+`deliverables/GEM-FAB-latest.zip` under `2-GEMPack1/`.
+
+> 48.00 × 30.00 mm measured off the shipped `Edge_Cuts.gbr`. The 48.1 × 30.1
+> sometimes quoted is the outline *including* its 0.1 mm line width — the fab
+> cuts the centre line.
 
 ---
 

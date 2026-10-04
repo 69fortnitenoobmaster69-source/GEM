@@ -16,7 +16,9 @@ and will spend more. **Nothing here is a toy.**
 5. **`system/SYSTEM-OVERVIEW.md`** — how the three boards, the firmware and the
    app fit together. Then the file for whatever you are touching:
    `LED-PANEL.md`, `CONTROLLER-BOARD.md`, `BATTERY-BOARD.md`, `FIRMWARE.md`,
-   `APP.md`.
+   `APP.md`. **`system/PROGRAM-MAP.md`** is every file in the firmware and the
+   app, what it does, and what it connects to — including the pin-by-pin trace
+   from a GPIO constant to an LED on the flex.
 6. **`../deliverables/00-SYSTEM-CHECK.md`** — the engineering record. Any
    question starting "why is it like this" is answered in here.
 

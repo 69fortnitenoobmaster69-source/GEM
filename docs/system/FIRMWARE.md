@@ -16,9 +16,16 @@ specific hardware fact.
 
 ### Rule 1 — the data pins go low before anything else
 
-`U5` (74AHCT125) has all four `~OE` pins tied to ground and runs from the
-**unswitched** +5 V rail. It can never tri-state and is live whenever the boost
-is.
+`U5` is a buffer whose output-enable pins are **tied to ground**, running from
+the **unswitched** +5 V rail. It can never tri-state and is live whenever the
+boost is.
+
+> **The comment in `main.cpp` is stale here, and the rule still holds.** It names
+> `74AHCT125` with "all four `~OE` pins" — a 14-pin quad. The shipped board
+> fits a **74AHCT541 octal** (TSSOP-20, C50989) with **two** `~OE` pins, 1 and
+> 19, both wired to GND. So the part and the pin count in that comment are wrong
+> and the architectural fact the rule depends on — permanently enabled, on the
+> unswitched rail — is correct. Fix the comment, not the code.
 
 A GPIO leaves reset as a **floating input**. A floating AHCT input oscillates and
 pushes 5 V into the DIN pins of unpowered LEDs through their ESD diodes — about
@@ -40,6 +47,20 @@ line.
 The RMT refill interrupt has a **~60 µs deadline** and fires **~47,000 times a
 second**. Core 1 runs the render task and nothing else that does work. BLE, the
 IMU, the microphone and the ADC all live on core 0.
+
+**Why it fires that often: 8 chains through 4 channels.** The ESP32-S3's RMT
+group has only four TX channels, so a frame goes out in **two passes** — pass 1
+is chains 0–3 (one eye), pass 2 is chains 4–7 (the other). The GPIO matrix is
+re-pointed between passes and the outgoing pads are parked driven-low. About
+15.84 ms a pass, **31.7 ms a frame**.
+
+> The split is **by panel, not by half-eye**, on purpose: the two eyes latch
+> ~16 ms apart, which reads as nothing. Splitting each eye in half would put the
+> seam *inside* an eye, and a vertical break across a moving iris is visible.
+>
+> The LCD_CAM / I2S parallel peripheral is the textbook 8-lane answer and would
+> halve the time. It is documented in `hal_led_rmt.c` as the considered
+> alternative — **the shipped driver is RMT.**
 
 Two consequences handled explicitly:
 

@@ -14,7 +14,7 @@ is history and its numbers are obsolete by design.
                         ┌──────────────────────────────┐
    phone / browser ─BLE─►│  GEMv1   controller board    │
    (the app)             │  ESP32-S3-WROOM-1-N16R8      │
-                         │  70 x 47 mm                  │
+                         │  76 x 53 mm, 4 layers        │
                          └───┬──────────────────┬───────┘
                              │ J3               │ J4
                    8 data lanes + power    (same, other eye)
@@ -28,7 +28,7 @@ is history and its numbers are obsolete by design.
                              │ XT30
                   ┌──────────┴──────────┐
                   │ GEMPack1  battery   │
-                  │ 48.1 x 30.1 mm      │
+                  │ 48 x 30 mm          │
                   │ protection + charge │
                   └──────────┬──────────┘
                              │
@@ -38,8 +38,8 @@ is history and its numbers are obsolete by design.
 | board | size | job |
 |---|---|---|
 | **LEDsFlexV6** ×2 | 100.32 × 88.32 mm, 0.12 mm flex | the eyes — 1825 RGB LEDs each |
-| **GEMv1** | 70 × 47 mm | the brain and the power conversion |
-| **GEMPack1** | 48.1 × 30.1 mm | cell protection, charging, and the path to the controller |
+| **GEMv1** | 76 × 53 mm, 4-layer 1.6 mm FR4 | the brain and the power conversion |
+| **GEMPack1** | 48 × 30 mm, 2-layer 1.6 mm FR4 | cell protection, charging, and the path to the controller |
 
 Plus **firmware** on the ESP32-S3, and an **app** that talks to it over
 Bluetooth LE.
@@ -103,8 +103,11 @@ draws. The only requirement is that **VDD stays above 3.5 V** at every LED.
 ## The data path
 
 Each panel is driven by **four independent chains**, so eight lanes total across
-both eyes. They leave the ESP32 through a **74AHCT125 level shifter (U5)** —
+both eyes. They leave the ESP32 through a **74AHCT541 octal buffer (U5)** —
 3.3 V logic will not reliably clock a 5 V LED — and arrive at the panel's J1.
+
+All 18 of the firmware's pin constants were checked against the shipped board's
+copper and all 18 agree. The whole trace, GPIO to LED, is in `PROGRAM-MAP.md`.
 
 Walked LED by LED from the connector (`scripts/chain_walk.py`):
 
