@@ -47,6 +47,7 @@ docs/             how to work on this
   KICAD_AI_GUIDE.md     which MCP tool to reach for, per task
   SETUP.md              what to install, with download links
   MCP-SETUP.md          every MCP server, with working config JSON
+  TOOLS.md              EVERY program, MCP server, connector and skill
   SIMULATION.md         Elmer thermal and ngspice, how to actually run them
   VERIFICATION.md       the verification plan and the bite-test method
   memory/               94 notes: every trap already hit, and how it was caught
@@ -81,6 +82,10 @@ are still to do. See `docs/VERIFICATION.md`.
 ---
 
 ## Quick start on a new machine
+
+**Full step-by-step: [`USING-ON-ANOTHER-MACHINE.md`](USING-ON-ANOTHER-MACHINE.md)**
+**Every program, MCP and connector: [`docs/TOOLS.md`](docs/TOOLS.md)**
+
 
 ```powershell
 # 1. install the toolchain (KiCad, Python, Node, Elmer, Freerouting, ...)
