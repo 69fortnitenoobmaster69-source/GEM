@@ -19,7 +19,10 @@ and will spend more. **Nothing here is a toy.**
    `APP.md`. **`system/PROGRAM-MAP.md`** is every file in the firmware and the
    app, what it does, and what it connects to — including the pin-by-pin trace
    from a GPIO constant to an LED on the flex.
-6. **`../deliverables/00-SYSTEM-CHECK.md`** — the engineering record. Any
+6. **`manufacturing/FLEX-MANUFACTURING.md`** — what a flex PCB can be made
+   of, the limits of five fabs side by side, and our panel checked against every
+   one. **Read §5.1 before any flex board is ordered.**
+7. **`../deliverables/00-SYSTEM-CHECK.md`** — the engineering record. Any
    question starting "why is it like this" is answered in here.
 
 **`product/PRODUCT-HISTORY.md` is history, not specification.** It explains why
@@ -85,5 +88,10 @@ Still to do, in order, per `VERIFICATION.md`:
 - Phase 4 — ngspice: IR drop to the worst LED, must stay above **3.5 V**
 - Phase 5 — Elmer thermal on the new copper, two-solver cross-check
 - Phase 6 — regenerate fab outputs, rebuild the seven zips in place
+
+- An open **manufacturing** item, independent of the above:
+  `manufacturing/FLEX-MANUFACTURING.md` §5.1 — the board declares zero coverlay
+  expansion, JLCPCB publishes 0.1 mm, and at 0.1 mm **649 LED pads per panel**
+  expose an opposite-net via ring inside their own opening. No checker sees this.
 
 Nothing in `deliverables/` has been changed by this work.

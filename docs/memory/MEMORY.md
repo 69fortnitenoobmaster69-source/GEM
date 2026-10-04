@@ -91,3 +91,4 @@
 - [.kicad_dru travels with the project](reference-kicad-dru-travels-with-project.md) — a copy without it shows 499 phantom violations; the panel's clearance is PER PAIR (power-data 0.1016, power-power 0.2)
 - [GEM via-in-pad SOLVED](project-gem-via-in-pad-study.md) — 100% via shared vias, 2450 holes not 3664; the 38% ceiling was my own same-net clearance bug
 - [Via-to-pad coverlay dam](reference-via-near-pad-coverlay-dam.md) — what limits an off-pad via is the mask dam to the DRILLED HOLE, not copper clearance; no checker tests it
+- [Coverlay expansion exposes vias](reference-coverlay-expansion-exposes-vias.md) — the file says 0 expansion, the fab applies 0.1 mm; 649 opposite-net via rings land in pad openings
