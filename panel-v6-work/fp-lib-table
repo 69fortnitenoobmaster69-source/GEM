@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "LEDsFlexV4")(type "KiCad")(uri "${KIPRJMOD}/LEDsFlexV4.pretty")(options "")(descr ""))
+)

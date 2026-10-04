@@ -1,0 +1,53 @@
+{
+  "mcpServers": {
+    "kicad-mixelpixx": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "<HOME>\\kicad-mcp-servers\\mixelpixx__KiCAD-MCP-Server\\dist\\index.js"
+      ],
+      "env": {
+        "KICAD_PYTHON": "C:\\Program Files\\KiCad\\10.0\\bin\\python.exe",
+        "JAVA_TOOL_OPTIONS": "-Djdk.net.unixdomain.tmpdir=C:\\Temp"
+      }
+    },
+    "kicad-mjp": {
+      "command": "C:\\Program Files\\nodejs\\node.exe",
+      "args": [
+        "<HOME>\\kicad-mcp-servers\\MJP-Sys__kicad-mcp-server\\dist\\index.js"
+      ],
+      "env": {
+        "KICAD_PYTHON": "C:\\Program Files\\KiCad\\10.0\\bin\\python.exe",
+        "JAVA_TOOL_OPTIONS": "-Djdk.net.unixdomain.tmpdir=C:\\Temp"
+      }
+    },
+    "kicad": {
+      "command": "<HOME>\\kicad-mcp-servers\\Seeed-Studio__kicad-mcp-server\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "kicad_mcp_server"],
+      "env": {
+        "PYTHONPATH": "<HOME>\\kicad-mcp-servers\\Seeed-Studio__kicad-mcp-server\\src"
+      }
+    },
+    "blender": {
+      "command": "<HOME>\\.local\\bin\\uvx.exe",
+      "args": ["blender-mcp"]
+    },
+    "windows-mcp": {
+      "command": "<HOME>\\.local\\bin\\uv.exe",
+      "args": [
+        "run",
+        "--directory",
+        "<HOME>\\Windows-MCP",
+        "windows-mcp",
+        "serve",
+        "--transport",
+        "stdio"
+      ]
+    }
+  },
+  "_notes": {
+    "autodesk_fusion": "Fusion 360 must be RUNNING with the MCP add-in enabled BEFORE Claude starts, or the server will not connect. Every enclosure in GEM_Cases.zip was built through it. Add its entry here once installed - see docs/MCP-SETUP.md.",
+    "github": "Needs OAuth. Run 'gh auth login', or authorise the connector in claude.ai settings. An assistant cannot do this for you.",
+    "paths": "<HOME> is rewritten for this machine by setup/fix-mcp-paths.py",
+    "install": "python setup/fix-mcp-paths.py          (dry run, checks every path)\npython setup/fix-mcp-paths.py --write  (back up and install)"
+  }
+}

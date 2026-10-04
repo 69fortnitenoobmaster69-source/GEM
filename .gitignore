@@ -1,0 +1,13 @@
+# KiCad working files
+*-backups/
+*.kicad_prl
+fp-info-cache
+*.lck
+~*
+# local scratch
+_base/
+_bite/
+*.bak
+*.bak-*
+__pycache__/
+*.pyc

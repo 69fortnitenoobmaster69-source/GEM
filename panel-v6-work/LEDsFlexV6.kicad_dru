@@ -1,0 +1,24 @@
+(version 1)
+
+# Why this rule exists.
+#
+# At a 0.360 mm LED-to-LED gap the vertical channel a data link must pass through
+# is  pitch - aperture_radius - pad_half = 1.690 - 0.731 - 0.520 = 0.439 mm.
+# A link needs  trace + copper-to-copper + copper-to-cut-edge.
+#   at 0.2000 clearance : 0.10 + 0.20   + 0.20 = 0.50  -> does NOT fit
+#   at 0.1016 clearance : 0.10 + 0.1016 + 0.20 = 0.4016 -> fits, 0.037 mm spare
+# 0.1016 mm is this board's OWN declared floor (Board Setup -> Constraints,
+# min_clearance), not a number invented to make DRC go green, and JLCPCB's
+# standard flex process is 0.09 mm trace / 0.09 mm space, so it sits inside their
+# normal capability.
+#
+# The relaxation is scoped to the data nets only.  Power-to-power spacing stays
+# at the 0.2000 mm Default netclass, where there is plenty of room.
+
+(rule "data net clearance"
+	(condition "A.NetClass == 'DATA' || B.NetClass == 'DATA'")
+	(constraint clearance (min 0.1016mm)))
+
+(rule "data track width"
+	(condition "A.NetClass == 'DATA'")
+	(constraint track_width (min 0.09mm) (opt 0.10mm)))

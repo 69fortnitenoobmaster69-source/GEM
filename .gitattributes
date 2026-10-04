@@ -1,0 +1,7 @@
+*.zip   binary
+*.png   binary
+*.step  binary
+*.wrl   binary
+*.kicad_pcb text eol=lf
+*.kicad_sch text eol=lf
+*.md    text eol=lf

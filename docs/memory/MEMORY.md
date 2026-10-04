@@ -1,0 +1,93 @@
+# Memory Index
+
+- [CityDefense aura system](project-citydefense-aura-system.md) — how tower + troop auras are wired and how to add more
+- [CityDefense NPC bots](project-citydefense-npc-bots.md) — v21 bot architecture, honesty rules, Config.Bots.Enabled kill switch
+- [CityDefense AI economy v64](project-citydefense-ai-economy-v64.md) — v67 law: AI spends REAL team wallet at 75% cap; boss 3.75x invariant; opposite-flank trails
+- [Economy changes: announce first](feedback-economy-announce-first.md) — describe money-flow changes and get owner approval BEFORE coding
+- [CityDefense lobby rail](project-citydefense-lobby-rail.md) — v79 six-button rail: one Config layout table, five owner scripts, the two GuiInset traps
+- [GEM 5 A tree on FigJam](reference-gem-figma-tree.md) — volts cell-to-LED, one-LED/one-eye brightness math, the four limits; offline HTML twin in Downloads
+- [CityDefense Figma boards](reference-citydefense-figma-boards.md) — the 2 live FigJam boards + always pass fileKey to update in place
+- [CityDefense bot portraits](reference-citydefense-bot-portraits.md) — why no rbxthumb can render a bot's look, and the v126 viewport-bust pipeline
+- [Roblox emote playback](reference-roblox-emote-playback.md) — UGC emotes are unplayable; Roblox-authored ones are free; keyframe-sampling is the only mechanism that animates the victory rigs
+- [Roblox Studio MCP quirks](reference-roblox-studio-mcp-quirks.md) — edit-mode persistence, stale require-cache, script_read/screen_capture gotchas
+- [SurfaceGui text 100px cap](reference-roblox-surfacegui-text-cap.md) — why world signs render small and the PixelsPerStud fix
+- [Thumbnail grading chart](reference-thumbnail-grading-chart.md) — score ad art before spending; catches the "looks AI" failure
+- [Direct action, extend existing](feedback-direct-action-extend-existing.md) — user wants me to act directly and extend existing systems, not rebuild
+- [User tests, I fix](feedback-user-tests-i-fix.md) — no screenshots/simulated-input testing; measure numerically, fix, hand them a test checklist
+- [No save reminders](feedback-no-save-reminders.md) — never sign off with "stop play before saving"; they know
+- [Don't strip a proven design](feedback-dont-strip-proven-design.md) — the built board is the authority, not a generic fab limit
+- [KiCad DRC rule traps](reference-kicad-drc-rule-traps.md) — multi-line conditions are dropped silently; enclosedByArea not intersectsCourtyard; bite-test every rule edit
+- [KiCad silent defects](reference-kicad-silent-defects.md) — four PCB defects that pass DRC clean, and the measurement that catches each
+- [Connector mating direction](reference-connector-mating-direction.md) — DRC/nets/pads are all true of a backwards connector; measure which way the mating face points
+- [JLCPCB CPL pad numbering](reference-jlcpcb-cpl-pad-numbering.md) — matching pads by number hid a 180° connector error; fit numbers AND geometry
+- [Courtyard is not copper extent](reference-kicad-courtyard-not-extent.md) — pads can reach outside the courtyard; also the Edge.Cuts line-width and rounded-corner pour traps
+- [GEM continuous run](project-gem-continuous-run.md) — the six-stage masterplan Claude Desktop runs itself; state in a file is what survives usage limits
+- [GEMv1 controller compaction](project-gemv1-controller-compaction.md) — the 5415 mm² board is 33% occupied; power copper denies 26%; MINI-1 has no N16R8
+- [GEM EXP3 controller](project-gem-exp3-controller.md) - octal buffer + 10-way connectors + a 76x53 board; the battery and power path need nothing
+- [GEM panel V6 dense](project-gem-panel-v6-dense.md) — 1825 LEDs routed; the channel sets the pitch; subdivision-graph chain; Elmer thermal how-to
+- [GEM panel V5 infill](project-gem-panel-v5-infill.md) — 1036 LEDs; the shipped panel is LEDsFlexV4_j1back_TEST; total compliant length is what bends
+- [Thin copper necks](reference-kicad-thin-copper-necks.md) — connectivity counts a 5 um graze as connected; min_connection_width defaults to 0 so nothing checks it
+- [Dangling tracks](reference-kicad-dangling-tracks.md) — KiCad calls carrying tracks dangling; snap or trim, never delete
+- [pcbnew SWIG traps](reference-kicad-pcbnew-swig-traps.md) — Remove() poisons the process, flip-after-Add, same-net zones don't merge
+- [KiCad file parsing gotchas](reference-kicad-file-parsing.md) — F.CrtYd not F.Courtyard, and KiCad 10 segments carry (net "NAME"); both fail silently as zeros
+- [Windows locked = no automation](reference-windows-locked-automation.md) — one lock causes three misleading "access denied" errors; check LogonUI first
+- [GEMv1 rev2](project-gemv1-rev2.md) — pull-downs + inductor moves + charger deleted; 4-layer gerbers fixed; 4 GND fragments and the USB pair still open
+- [GEMv1 shipped at 70x47](project-gemv1-70x47-shipped.md) — owner accepted 70x47 (−39.1%), clean board path, and the 3 Power trunks still at signal width
+- [PCB router geometry traps](reference-pcb-router-geometry-traps.md) - the segment-crosses-rectangle bug that let a hand-rolled clearance check pass 33 shorts
+- [Freerouting traps](reference-freerouting-traps.md) — -mp 100 is what fills the inner layers; the "power plane" message is noise; DSN/SES differ 10x in units
+- [Trapped pads](reference-kicad-trapped-pads.md) — move the part onto the net, delete redundant loops, and the grid resolutions that invent trapped pads
+- [GEMPack1 fab scripts](project-gempack1-fab-scripts.md) — regenerate with pack_cpl.py/pack_bom.py; pf_98 silently drops LCSC + JLC rotations
+- [GEM tier execution](project-gem-tier-execution.md) — pour shipped at 9-17 mOhm; firmware+artwork done; cell envelope decision waits on owner
+- [GEM IMU revision](project-gem-imu-revision.md) — rev c71 adds LSM6DS3TR-C on IO47/48/14; eyes LEAD the head; 4 autorouter traps
+- [Integer IIR dead zone](reference-integer-iir-deadband.md) — `state += (x-state) >> k` parks 2^k short forever; plus the level-vs-edge and round-millisecond traps
+- [GEM app goes native](project-gem-app-native.md) — native decision; v2 wave DONE (14 expressions, stereo eyes, YIN tone training); watch the stale-vite and hidden-pane traps
+- [GEM connector fixes Aug 23](project-gem-connector-fixes-aug23.md) — owner-caught XT30/USB-C/panel-J1 defects; fixes in projects, zip untouched; USB recess still open
+- [Fusion MCP scripting](reference-fusion-mcp-scripting.md) — full Python; park the timeline marker for bulk edits; transformBy composes backwards and occurrence transforms die on recompute unless captured
+- [KiCad flex STEP export](reference-kicad-flex-step-export.md) — substrate models 0.02mm while parts sit at the 0.105 datum
+- [GEM 4S battery candidate](project-gem-battery-4s-candidate.md) — owner eyeing a 14.8 V 6200 mAh RC LiPo; it inverts boost to buck, so it is a power-section redesign
+- [GEM dense panel study](project-gem-dense-panel-study.md) - 4x fails physics; GEN2 (2.55mm, 1156/eye, 1.47x) drawn + DRC-clean; pipeline durable in GEM_thermal_study
+- [Elmer FEM traps](reference-elmer-fem-traps.md) - four ways a board-thermal model returns a confident wrong number; the two-solver check that catches them
+- [IPC-2221 is not for vias](reference-ipc2221-not-for-vias.md) — a via is conduction-limited; the trace curve overstates its rise ~600x
+- [J4 dark, fixed](project-gem-j4-dark.md) — firmware drove 4 chains all landing on J3; now IO4/IO6/IO15/IO17. ERC/DRC/parity are blind to this class
+- [GEM thermal ceilings](project-gem-thermal-ceilings.md) — the laminate is never the limit; ESP32-S3-N16R8 caps at 65 °C and PSRAM ECC buys 20 °C; 5 A check Oct 1: F1 trips, eyes are the hot item, no per-eye cap
+- [ESP32 IDF build traps](reference-esp32-idf-build-traps.md) — sdkconfig needs custom_sdkconfig not -D; the spaced username blocks IDF builds and a junction will not fix it
+- [Bullets for order settings](feedback-bullets-for-order-settings.md) - fab form answers are bullet points of what to click, nothing else
+- [Update in place](feedback-update-in-place.md) - overwrite the delivered file; keep every working file off their Desktop
+- [Plain English first](feedback-plain-english-first.md) — the owner could not follow a correct answer; lead with everyday words, numbers after
+- [Fix, do not narrate](feedback-fix-dont-narrate.md) — if it is fixable and in scope, fix it and report the result once; no problem-then-fix play-by-play
+- [GEM enclosures](project-gem-enclosures.md) — cases live in UNSAVED Untitled docs; battery case now 153x67x19 for one 1260100 cell; side vents are sealed voids
+- [GEM fab pass Sep 21](project-gem-fab-sep21.md) — all 3 boards DRC/ERC/parity 0, FAB zip rebuilt in place; the 2 accepted DFM notes and where the verifiers live
+- [Delivered zips are the truth](project-gem-delivered-zips-are-truth.md) — open dad\*-latest.zip FIRST; C:\KiCadProjects GEM_firmware/gem_app is a stale fork
+- [GEM V6 eight channels](project-gem-v6-eight-channel.md) — 2x1825 panels, all 8 lanes via LCD_CAM i80; the quiescent floor more than doubled
+- [GEM fw panel_map + Bench](project-gem-fw-panelmap-bench.md) — firmware decoupled from eye artwork, all tests green; live app→fw→panel bench artifact
+- [Tone band spacing](reference-gem-tone-band-spacing.md) — bands tile instead of overlapping; pitch tops out near 7 faces; the sensors belong to the firmware
+- [Freerouting/KiCad DSN](reference-freerouting-kicad-dsn.md) — layers export as signal so it routes through your planes; protect makes it worse; stitch grounds first
+- [My router blind spots](reference-my-router-blind-spots.md) — four of my own defects that each looked like a hard limit of the board
+- [3D model seating](reference-3d-model-seating.md) — measure the leads, not the bounding box; the STEP control-point trap
+- [GEM SPICE models](reference-gem-spice-models.md) - KiCad's ngspice driven headless; 19/19 verified model library at TESTING9/spice
+- [Schematic auto-layout traps](reference-schematic-autolayout-traps.md) — grid-cell rounding, per-route not per-net permission, and box overlap as a placement fault
+- [How real schematics are drawn](reference-how-real-schematics-are-drawn.md) — measured norms from 1734 real sheets; placement follows the circuit, and length beats crossings
+- [GEM BATP false alarm](project-gem-batp-bottleneck.md) — the 34.5 mOhm "bottleneck" was my model; it is 9.30 mOhm and fine. The cell must be ≤20 mOhm
+- [Measuring real board resistance](reference-gem-fd-resistance.md) — track-graph solves lie on pours, CG stalls, and a failed ngspice op silently becomes a transient
+- [GEM firmware↔PCB verified](project-gem-fw-pcb-verified.md) — all 18 pins + 8 chains traced; rev2 HAS the 9 pull-downs (docs fixed Sep 21); USB-C flashes but the battery must be in
+- [GEM delivery folder](project-gem-delivery-folder.md) — the 5 deliverables in dad\, which tree each comes from, the stale-STEP trap, and the Sep 21 flash/ rebuild
+- [ESP32 image proof](reference-esp32-image-proof.md) — app_desc at 0x20, byte-pattern tables, nm + .o sizes; the shipped bin said arduino-lib-builder, not GEM
+- [JLCPCB BOM warnings](reference-jlcpcb-bom-warnings.md) — what the triangle/?/shortfall icons mean, and how to swap an out-of-stock part safely
+- [JLCPCB CPL alignment](reference-jlcpcb-cpl-alignment.md) — overlay EasyEDA’s footprint by pad number; the 5 traps; never plain export pos again
+- [XT30-F EasyEDA numbering](reference-xt30-easyeda-numbering.md) — female XT30 pins are numbered backwards in EasyEDA; mounting pegs must take part in CPL alignment
+- [LED EasyEDA pin names](reference-led-easyeda-pin-names.md) — C2286 pad 1 is the ANODE in EasyEDA; match polarised 2-pin parts by pin NAME from the symbol, never by number
+- [Raster resistance bias](reference-raster-resistance-bias.md) — max() coarsening and pixel-padded electrodes both drag R down; the gerber is the independent geometry check
+- [U4 boot deadlock](reference-gem-u4-boot-deadlock.md) — moving GEMv1's buck to +5V bricks the board; the boost enable is pulled DOWN
+- [Fusion mesh editing](reference-fusion-mesh-limits.md) — the mesh features do what the solid route cannot; probe dir() before believing a doc search
+- [GEM charging](project-gem-charging.md) — 1.985 A not 3 A; CHG_STAT is a dead net; charging while connected never fills; floor now a real restriction; case regrown; openings recut; LED link at 44% of its 1 A/contact rating; 18/18 pins verified; full chain 14.673 W, 26 limits, 0 over
+- [Cutoff chatter](reference-gem-cutoff-chatter.md) — FIXED by the supply governor; why a loaded trip and an unloaded recovery are not one scale
+- [GEM 15 W limit](project-gem-15w-limit.md) — owner-agreed ceiling, PANEL_CAP_MA 2732, keep VSENSE_FLOOR 3100, never say we limit the LEDs
+- [GEM full re-sim Oct 1](project-gem-full-resim-oct1.md) — 15.1 W answer, the U4-on-VBAT defect that kills the 3.3 V rail at 3.6 V cell, scripts in C:\temp\gem_v2
+- [Layer-blind measuring tools](reference-layer-blind-measuring-tools.md) — a decoupling distance across a plane, and thermal vias hiding as pads; both made a good board look broken
+- [kicad-cli check liveness](reference-kicad-cli-check-liveness.md) — it skips unannotated/duplicate_reference entirely; how to bite-test the rest and the 5 traps
+- [KiCad flex thickness declaration](reference-kicad-flex-thickness-declaration.md) — a flex board left at the default 1.6 mm ships a gbrjob saying "1.6 mm FR4, 1 oz"
+- [JLCPCB flex extreme via tier](reference-jlcpcb-flex-extreme-via.md) — the 0.10/0.30 second tier our 0.15/0.35 already fits; via-in-pad risk scales with board thickness (15% on flex vs 207% rigid)
+- [SWIG save reorders the board](reference-kicad-swig-save-reorders.md) — close_project auto-saves and reorders, breaking gerber hash comparison while geometry is identical; compare by coordinate multiset
+- [.kicad_dru travels with the project](reference-kicad-dru-travels-with-project.md) — a copy without it shows 499 phantom violations; the panel's clearance is PER PAIR (power-data 0.1016, power-power 0.2)
+- [GEM via-in-pad SOLVED](project-gem-via-in-pad-study.md) — 100% via shared vias, 2450 holes not 3664; the 38% ceiling was my own same-net clearance bug
+- [Via-to-pad coverlay dam](reference-via-near-pad-coverlay-dam.md) — what limits an off-pad via is the mask dam to the DRILLED HOLE, not copper clearance; no checker tests it
