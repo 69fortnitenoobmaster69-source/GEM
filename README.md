@@ -47,6 +47,7 @@ docs/             how to work on this
   KICAD_AI_GUIDE.md     which MCP tool to reach for, per task
   SETUP.md              what to install, with download links
   MCP-SETUP.md          every MCP server, with working config JSON
+  MCP-INSTALL-EXACT.md  EXACT clone/patch/build steps, verified against the real install
   TOOLS.md              EVERY program, MCP server, connector and skill
   SIMULATION.md         Elmer thermal and ngspice, how to actually run them
   VERIFICATION.md       the verification plan and the bite-test method

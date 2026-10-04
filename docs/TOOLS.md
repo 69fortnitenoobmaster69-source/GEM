@@ -45,6 +45,8 @@ Template: `setup/mcp-config.json` → install with `setup/fix-mcp-paths.py --wri
 | **Roblox_Studio** **[other]** | CityDefense | launcher bat in `~/.mcp-launchers/` |
 | **Autodesk Fusion** **[GEM]** | enclosures | add-in, see below |
 
+> **Exact install steps for all of this: [`MCP-INSTALL-EXACT.md`](MCP-INSTALL-EXACT.md)**
+>
 > **kicad-mixelpixx carries LOCAL MODIFICATIONS.** A fresh clone does **not**
 > have `get_board_2d_view` region crop, `check_route_path`, `can_place_via`,
 > `get_free_space`, `get_unconnected_items`, `run_dfm`, `audit_decoupling`,

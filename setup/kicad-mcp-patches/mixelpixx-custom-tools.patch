@@ -1,0 +1,2511 @@
+diff --git a/python/commands/board/__init__.py b/python/commands/board/__init__.py
+index a1562fb..118a28e 100644
+--- a/python/commands/board/__init__.py
++++ b/python/commands/board/__init__.py
+@@ -104,6 +104,11 @@ class BoardCommands:
+         self.view_commands.board = self.board
+         return self.view_commands.get_board_2d_view(params)
+ 
++    def get_board_3d_view(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Render a 3D image of the PCB"""
++        self.view_commands.board = self.board
++        return self.view_commands.get_board_3d_view(params)
++
+     def get_board_extents(self, params: Dict[str, Any]) -> Dict[str, Any]:
+         """Get the bounding box extents of the board"""
+         self.view_commands.board = self.board
+diff --git a/python/commands/board/view.py b/python/commands/board/view.py
+index 16a4915..2a4d3c7 100644
+--- a/python/commands/board/view.py
++++ b/python/commands/board/view.py
+@@ -247,6 +247,49 @@ class BoardViewCommands:
+ 
+                 svg_path = svg_files[0]
+ 
++                # Optional region crop: rewrite the SVG viewBox to [x1,y1,x2,y2]
++                # in board mm so just that region fills the output at full
++                # resolution (zoom into a pad cluster without hand-cropping a PDF).
++                region = params.get("region")
++                if region and len(region) == 4:
++                    import re as _re
++                    rx1, ry1, rx2, ry2 = (float(v) for v in region)
++                    rw, rh = abs(rx2 - rx1), abs(ry2 - ry1)
++                    if rw > 0 and rh > 0:
++                        # kicad-cli normalizes the exported SVG so the board's
++                        # Edge.Cuts min corner sits at viewBox origin (0,0), with
++                        # 1 unit = 1 mm. The region is given in ABSOLUTE board
++                        # (KiCad) mm, so it must be shifted by that min corner —
++                        # without this the viewBox points at empty space off the
++                        # drawing and the crop renders blank (the reported bug).
++                        off_x = off_y = 0.0
++                        try:
++                            import pcbnew as _pcb
++                            _bd = self.board
++                            if (not _bd) or (_bd.GetFileName() != pcb_path):
++                                _bd = _pcb.LoadBoard(pcb_path)
++                            _bb = _bd.GetBoardEdgesBoundingBox()
++                            off_x = _bb.GetLeft() / 1e6
++                            off_y = _bb.GetTop() / 1e6
++                        except Exception as _e:
++                            logger.warning(f"region offset lookup failed: {_e}")
++                        vb_x = min(rx1, rx2) - off_x
++                        vb_y = min(ry1, ry2) - off_y
++                        with open(svg_path, "r", encoding="utf-8") as _f:
++                            _svg = _f.read()
++                        _svg = _re.sub(
++                            r'viewBox="[^"]*"',
++                            f'viewBox="{vb_x} {vb_y} {rw} {rh}"',
++                            _svg, count=1)
++                        _svg = _re.sub(r'\bwidth="[^"]*"', f'width="{rw}mm"', _svg, count=1)
++                        _svg = _re.sub(r'\bheight="[^"]*"', f'height="{rh}mm"', _svg, count=1)
++                        _crop = os.path.join(tmpdir, "board_crop.svg")
++                        with open(_crop, "w", encoding="utf-8") as _f:
++                            _f.write(_svg)
++                        svg_path = _crop
++                        # keep the crop undistorted
++                        height = max(1, int(round(width * rh / rw)))
++
+                 # --- Render to bytes (shared for both response modes) ---
+                 board_dir = os.path.dirname(pcb_path)
+                 board_name = os.path.splitext(os.path.basename(pcb_path))[0]
+@@ -306,6 +349,81 @@ class BoardViewCommands:
+                 "errorDetails": str(e),
+             }
+ 
++    def get_board_3d_view(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Render the PCB in 3D to a PNG/JPG via ``kicad-cli pcb render``. Catches
++        component collisions, connector overhang and mechanical fit a flat 2D view
++        can't show. side: top/bottom/left/right/front/back; rotate 'X,Y,Z' (e.g.
++        '-45,0,45') for isometric; quality basic (fast) or high (raytraced)."""
++        import subprocess
++        import tempfile
++
++        try:
++            pcb_path = params.get("pcbPath")
++            if not pcb_path and self.board:
++                pcb_path = self.board.GetFileName()
++            if not pcb_path or not os.path.exists(pcb_path):
++                return {"success": False, "message": "pcbPath required",
++                        "errorDetails": f"Not found: {pcb_path!r}"}
++
++            fmt = params.get("format", "png")
++            if fmt not in ("png", "jpg"):
++                return {"success": False, "message": "Unsupported format",
++                        "errorDetails": "Use 'png' or 'jpg'"}
++            width = int(params.get("width", 1600))
++            height = int(params.get("height", 900))
++            side = params.get("side", "top")
++            quality = params.get("quality", "basic")
++            response_mode = params.get("responseMode", "inline")
++
++            kicad_cli = resolve_kicad_cli()
++            if not kicad_cli:
++                return {"success": False, "message": kicad_cli_not_found_message()}
++
++            with tempfile.TemporaryDirectory() as tmpdir:
++                out = os.path.join(tmpdir, f"render.{fmt}")
++                cmd = [kicad_cli, "pcb", "render", "--output", out,
++                       "--width", str(width), "--height", str(height),
++                       "--side", side, "--quality", quality]
++                if params.get("perspective"):
++                    cmd.append("--perspective")
++                if params.get("floor"):
++                    cmd.append("--floor")
++                if params.get("rotate"):
++                    cmd += ["--rotate", str(params["rotate"])]
++                if params.get("zoom"):
++                    cmd += ["--zoom", str(params["zoom"])]
++                if params.get("background"):
++                    cmd += ["--background", str(params["background"])]
++                cmd.append(pcb_path)
++
++                try:
++                    result = subprocess.run(cmd, capture_output=True, text=True,
++                                            timeout=int(params.get("timeoutSec", 180)))
++                except subprocess.TimeoutExpired:
++                    return {"success": False, "message": "kicad-cli 3D render timed out",
++                            "errorDetails": "Try quality='basic' or a smaller image"}
++                if not os.path.exists(out):
++                    return {"success": False, "message": "kicad-cli 3D render failed",
++                            "errorDetails": (result.stderr or result.stdout).strip()[:500]}
++                with open(out, "rb") as f:
++                    image_bytes = f.read()
++
++            board_dir = os.path.dirname(pcb_path)
++            board_name = os.path.splitext(os.path.basename(pcb_path))[0]
++            if response_mode == "file":
++                output_path = os.path.join(board_dir, f"{board_name}_3d_{side}.{fmt}")
++                with open(output_path, "wb") as f:
++                    f.write(image_bytes)
++                return {"success": True, "format": fmt, "filePath": output_path,
++                        "message": f"3D view saved to {output_path}"}
++            return {"success": True, "format": fmt,
++                    "imageData": base64.b64encode(image_bytes).decode("utf-8")}
++
++        except Exception as e:
++            logger.error(f"get_board_3d_view failed: {e}")
++            return {"success": False, "message": "Failed to render 3D view",
++                    "errorDetails": str(e)}
++
+     def _get_layer_type_name(self, type_id: int) -> str:
+         """Convert KiCAD layer type constant to name"""
+         type_map = {
+diff --git a/python/commands/component.py b/python/commands/component.py
+index c1330dd..f5b72e3 100644
+--- a/python/commands/component.py
++++ b/python/commands/component.py
+@@ -52,41 +52,26 @@ class ComponentCommands(PlacementOptimizerCommands):
+                     "errorDetails": "componentId and position are required",
+                 }
+ 
+-            # Find footprint using library manager
+-            # component_id can be "Library:Footprint" or just "Footprint"
+-            footprint_result = self.library_manager.find_footprint(component_id)
+-
+-            if not footprint_result:
+-                # Try to suggest similar footprints
+-                suggestions = self.library_manager.search_footprints(f"*{component_id}*", limit=5)
++            # Resolve footprint: global library manager, then project + global fp-lib-table.
++            # The lookup key can be "Library:Footprint" or just "Footprint".
++            # `footprint` is the PCB footprint id and is authoritative when given;
++            # `componentId` (often the schematic symbol id) is the fallback. This
++            # lets callers pass footprint="Lib:FP" while componentId is a bare name.
++            resolve_id = footprint or component_id
++            resolved = self._resolve_footprint(resolve_id)
++            if not resolved:
++                suggestions = self.library_manager.search_footprints(f"*{resolve_id}*", limit=5)
+                 suggestion_text = ""
+                 if suggestions:
+                     suggestion_text = "\n\nDid you mean one of these?\n" + "\n".join(
+                         [f"  - {s['full_name']}" for s in suggestions]
+                     )
+-
+                 return {
+                     "success": False,
+                     "message": "Footprint not found",
+-                    "errorDetails": f"Could not find footprint: {component_id}{suggestion_text}",
+-                }
+-
+-            library_path, footprint_name = footprint_result
+-
+-            # Load footprint from library
+-            # Extract library nickname from path
+-            library_nickname = None
+-            for nick, path in self.library_manager.libraries.items():
+-                if path == library_path:
+-                    library_nickname = nick
+-                    break
+-
+-            if not library_nickname:
+-                return {
+-                    "success": False,
+-                    "message": "Internal error",
+-                    "errorDetails": "Could not determine library nickname",
++                    "errorDetails": f"Could not resolve footprint: {resolve_id}{suggestion_text}",
+                 }
++            library_path, footprint_name, library_nickname = resolved
+ 
+             # Load the footprint
+             module = pcbnew.FootprintLoad(library_path, footprint_name)
+@@ -170,6 +155,67 @@ class ComponentCommands(PlacementOptimizerCommands):
+                 "errorDetails": str(e),
+             }
+ 
++    def _resolve_footprint(self, component_id: str):
++        """Resolve 'Lib:Footprint' (or bare 'Footprint') to (library_path, fp_name,
++        nickname). Tries the global library manager first, then the PROJECT
++        fp-lib-table (so project-local .pretty libs work — the #1 silent-fail
++        cause), then the global fp-lib-table. Returns None if unresolvable."""
++        import os as _os
++        import re as _re
++
++        res = self.library_manager.find_footprint(component_id)
++        if res:
++            library_path, fp_name = res
++            nick = None
++            for n, p in self.library_manager.libraries.items():
++                if p == library_path:
++                    nick = n
++                    break
++            if not nick:
++                nick = component_id.split(":", 1)[0] if ":" in component_id else fp_name
++            return library_path, fp_name, nick
++
++        if ":" not in component_id:
++            return None
++        nick, fp_name = component_id.split(":", 1)
++
++        tables = []
++        try:
++            bf = self.board.GetFileName() if self.board else None
++        except Exception:
++            bf = None
++        if bf:
++            proj_dir = _os.path.dirname(bf)
++            tables.append((_os.path.join(proj_dir, "fp-lib-table"), proj_dir))
++        appdata = _os.environ.get("APPDATA", "")
++        bases = [_os.path.join(_os.path.expanduser("~"), ".config", "kicad")]
++        if appdata:
++            bases.append(_os.path.join(appdata, "kicad"))
++        for base in bases:
++            for ver in ("10.0", "9.0", "8.0"):
++                tables.append((_os.path.join(base, ver, "fp-lib-table"), None))
++
++        pat = (r'\(lib\s+\(name\s+"?' + _re.escape(nick)
++               + r'"?\)(?:[^()]|\([^()]*\))*?\(uri\s+"?([^")]+)"?\)')
++        for tbl, proj_dir in tables:
++            if not _os.path.isfile(tbl):
++                continue
++            try:
++                with open(tbl, encoding="utf-8") as f:
++                    txt = f.read()
++            except Exception:
++                continue
++            m = _re.search(pat, txt, _re.S)
++            if not m:
++                continue
++            uri = m.group(1).strip()
++            if proj_dir:
++                uri = uri.replace("${KIPRJMOD}", proj_dir).replace("$(KIPRJMOD)", proj_dir)
++            uri = _os.path.expandvars(uri)
++            if _os.path.isdir(uri):
++                return uri, fp_name, nick
++        return None
++
+     def move_component(self, params: Dict[str, Any]) -> Dict[str, Any]:
+         """Move an existing component to a new position"""
+         try:
+@@ -1301,6 +1347,43 @@ class ComponentCommands(PlacementOptimizerCommands):
+                 "errorDetails": str(e),
+             }
+ 
++    def autoplace_silkscreen(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Move each footprint's reference designator to a clean offset above the
++        part (reduces silk-over-pad, a top DFM rejection reason). Optional text
++        height; optional refs filter. Heuristic cleanup — run run_dfm after. Auto-saved."""
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            gap = int(pcbnew.FromMM(float(params.get("gapMm", 0.5))))
++            size = params.get("textHeightMm")
++            refs_filter = set(params["refs"]) if params.get("refs") else None
++            moved = 0
++            for fp in self.board.GetFootprints():
++                if refs_filter is not None and fp.GetReference() not in refs_filter:
++                    continue
++                ref = fp.Reference()
++                if not ref:
++                    continue
++                if size:
++                    h = int(pcbnew.FromMM(float(size)))
++                    try:
++                        ref.SetTextHeight(h)
++                        ref.SetTextWidth(h)
++                    except Exception:
++                        pass
++                bb = fp.GetBoundingBox()
++                cx = (bb.GetLeft() + bb.GetRight()) // 2
++                th = ref.GetTextHeight()
++                ref.SetPosition(pcbnew.VECTOR2I(cx, bb.GetTop() - gap - th // 2))
++                moved += 1
++            return {"success": True, "moved": moved,
++                    "note": "Refdes centered above each part's bounding box. Run run_dfm to confirm no silk-over-pad remains."}
++        except Exception as e:
++            logger.error(f"autoplace_silkscreen failed: {e}")
++            return {"success": False, "message": "autoplace_silkscreen failed", "errorDetails": str(e)}
++
+     def place_component_array(self, params: Dict[str, Any]) -> Dict[str, Any]:
+         """Place an array of components in a grid or circular pattern"""
+         try:
+@@ -1312,32 +1395,47 @@ class ComponentCommands(PlacementOptimizerCommands):
+                 }
+ 
+             component_id = params.get("componentId")
++            # `footprint` is the PCB footprint id and is authoritative for
++            # resolution when supplied; componentId is the fallback lookup key.
++            # (Both helpers below take this as the resolution key.)
++            component_id = params.get("footprint") or component_id
+             pattern = params.get("pattern", "grid")  # grid or circular
+             count = params.get("count")
+-            reference_prefix = params.get("referencePrefix", "U")
++            # Accept referencePrefix ("R") or derive it from startReference ("R1").
++            reference_prefix = params.get("referencePrefix")
++            if not reference_prefix:
++                start_ref = params.get("startReference")
++                reference_prefix = start_ref.rstrip("0123456789") if start_ref else "U"
+             value = params.get("value")
+ 
+-            if not component_id or not count:
+-                return {
+-                    "success": False,
+-                    "message": "Missing parameters",
+-                    "errorDetails": "componentId and count are required",
+-                }
+-
+             if pattern == "grid":
+                 start_position = params.get("startPosition")
+                 rows = params.get("rows")
+                 columns = params.get("columns")
++                # Accept spacingX/spacingY OR the TS names columnSpacing/rowSpacing.
+                 spacing_x = params.get("spacingX")
++                if spacing_x is None:
++                    spacing_x = params.get("columnSpacing")
+                 spacing_y = params.get("spacingY")
++                if spacing_y is None:
++                    spacing_y = params.get("rowSpacing")
+                 rotation = params.get("rotation", 0)
+                 layer = params.get("layer", "F.Cu")
++                # count is optional for grids: default to rows*columns.
++                if count is None and rows and columns:
++                    count = rows * columns
+ 
++                if not component_id or not count:
++                    return {
++                        "success": False,
++                        "message": "Missing parameters",
++                        "errorDetails": "componentId and count (or rows*columns) are required",
++                    }
+                 if not start_position or not rows or not columns or not spacing_x or not spacing_y:
+                     return {
+                         "success": False,
+                         "message": "Missing grid parameters",
+-                        "errorDetails": "For grid pattern, startPosition, rows, columns, spacingX, and spacingY are required",
++                        "errorDetails": "For grid pattern need startPosition, rows, columns, and spacing (spacingX/spacingY or columnSpacing/rowSpacing)",
+                     }
+ 
+                 if rows * columns != count:
+@@ -1361,6 +1459,12 @@ class ComponentCommands(PlacementOptimizerCommands):
+                 )
+ 
+             elif pattern == "circular":
++                if not component_id or not count:
++                    return {
++                        "success": False,
++                        "message": "Missing parameters",
++                        "errorDetails": "componentId and count are required for circular arrays",
++                    }
+                 center = params.get("center")
+                 radius = params.get("radius")
+                 angle_start = params.get("angleStart", 0)
+@@ -1395,11 +1499,27 @@ class ComponentCommands(PlacementOptimizerCommands):
+                     "errorDetails": "Pattern must be 'grid' or 'circular'",
+                 }
+ 
+-            return {
++            actual = len(placed_components)
++            if actual == 0:
++                return {
++                    "success": False,
++                    "message": f"Placed 0 of {count} — no components were created",
++                    "errorDetails": (f"Every placement failed; the footprint '{component_id}' most "
++                                     "likely could not be resolved or loaded. Verify the library id "
++                                     "and that its library is registered (global or the project's "
++                                     "fp-lib-table)."),
++                    "components": [],
++                }
++            resp = {
+                 "success": True,
+-                "message": f"Placed {count} components in {pattern} pattern",
++                "message": f"Placed {actual} of {count} components in {pattern} pattern",
++                "placed": actual,
++                "requested": count,
+                 "components": placed_components,
+             }
++            if actual < count:
++                resp["warning"] = f"{count - actual} of {count} components failed to place"
++            return resp
+ 
+         except Exception as e:
+             logger.error(f"Error placing component array: {str(e)}")
+@@ -1594,6 +1714,37 @@ class ComponentCommands(PlacementOptimizerCommands):
+                 "errorDetails": str(e),
+             }
+ 
++    def _load_template(self, component_id: str, layer: str):
++        """Resolve + load a footprint ONCE for array placement. Returns
++        (template, fpid, layer_id) or None. Cloning this template per cell avoids
++        one disk read per part (784 parts ≈ 0.02s vs a 30s timeout)."""
++        resolved = self._resolve_footprint(component_id)
++        if not resolved:
++            return None
++        library_path, footprint_name, nickname = resolved
++        template = pcbnew.FootprintLoad(library_path, footprint_name)
++        if not template:
++            return None
++        fpid = pcbnew.LIB_ID(nickname, footprint_name)
++        layer_id = self.board.GetLayerID(layer)
++        return template, fpid, layer_id
++
++    def _clone_place(self, template, fpid, layer_id, layer, x_nm, y_nm, reference, value, rotation):
++        """Clone the template footprint to (x_nm, y_nm) and add it to the board."""
++        fp = pcbnew.FOOTPRINT(template)
++        fp.SetPosition(pcbnew.VECTOR2I(int(x_nm), int(y_nm)))
++        fp.SetReference(reference)
++        if value:
++            fp.SetValue(value)
++        fp.SetFPID(fpid)
++        fp.SetOrientation(pcbnew.EDA_ANGLE(rotation, pcbnew.DEGREES_T))
++        if layer != "B.Cu" and layer_id is not None and layer_id >= 0:
++            fp.SetLayer(layer_id)
++        self.board.Add(fp)
++        if layer == "B.Cu" and not fp.IsFlipped():
++            fp.Flip(fp.GetPosition(), False)
++        return fp
++
+     def _place_grid_array(
+         self,
+         component_id: str,
+@@ -1607,45 +1758,26 @@ class ComponentCommands(PlacementOptimizerCommands):
+         rotation: float,
+         layer: str,
+     ) -> List[Dict[str, Any]]:
+-        """Place components in a grid pattern and return the list of placed components"""
++        """Place a grid of a footprint — loads the template once, clones per cell."""
+         placed = []
+-
+-        # Convert spacing to nm
+         unit = start_position.get("unit", "mm")
+-        scale = (
+-            1000000 if unit == "mm" else (25400 if unit == "mil" else 25400000)
+-        )  # mm, mil, or inch to nm
+-        spacing_x_nm = int(spacing_x * scale)
+-        spacing_y_nm = int(spacing_y * scale)
+-
+-        # Get layer ID
+-        layer_id = self.board.GetLayerID(layer)
+-
++        scale = 1000000 if unit == "mm" else (25400 if unit == "mil" else 25400000)
++        tpl = self._load_template(component_id, layer)
++        if not tpl:
++            return []  # outer reports the honest 0-placed failure (footprint unresolvable)
++        template, fpid, layer_id = tpl
+         for row in range(rows):
+             for col in range(columns):
+-                # Calculate position
+                 x = start_position["x"] + (col * spacing_x)
+                 y = start_position["y"] + (row * spacing_y)
+-
+-                # Generate reference
+-                index = row * columns + col + 1
+-                component_reference = f"{reference_prefix}{index}"
+-
+-                # Place component
+-                result = self.place_component(
+-                    {
+-                        "componentId": component_id,
+-                        "position": {"x": x, "y": y, "unit": unit},
+-                        "reference": component_reference,
+-                        "value": value,
+-                        "rotation": rotation,
+-                        "layer": layer,
+-                    }
+-                )
+-
+-                if result["success"]:
+-                    placed.append(result["component"])
+-
++                ref = f"{reference_prefix}{row * columns + col + 1}"
++                self._clone_place(template, fpid, layer_id, layer, x * scale, y * scale,
++                                  ref, value, rotation)
++                placed.append({
++                    "reference": ref, "value": value or template.GetValue(),
++                    "position": {"x": x, "y": y, "unit": unit},
++                    "rotation": rotation, "layer": layer,
++                })
+         return placed
+ 
+     def _place_circular_array(
+@@ -1661,42 +1793,28 @@ class ComponentCommands(PlacementOptimizerCommands):
+         rotation_offset: float,
+         layer: str,
+     ) -> List[Dict[str, Any]]:
+-        """Place components in a circular pattern and return the list of placed components"""
++        """Place a circular/arc pattern — loads the template once, clones per part."""
+         placed = []
+-
+-        # Get unit
+         unit = center.get("unit", "mm")
+-
++        scale = 1000000 if unit == "mm" else (25400 if unit == "mil" else 25400000)
++        tpl = self._load_template(component_id, layer)
++        if not tpl:
++            return []  # outer reports the honest 0-placed failure
++        template, fpid, layer_id = tpl
+         for i in range(count):
+-            # Calculate angle for this component
+             angle = angle_start + (i * angle_step)
+             angle_rad = math.radians(angle)
+-
+-            # Calculate position
+             x = center["x"] + (radius * math.cos(angle_rad))
+             y = center["y"] + (radius * math.sin(angle_rad))
+-
+-            # Generate reference
+-            component_reference = f"{reference_prefix}{i+1}"
+-
+-            # Calculate rotation (pointing outward from center)
+-            component_rotation = angle + rotation_offset
+-
+-            # Place component
+-            result = self.place_component(
+-                {
+-                    "componentId": component_id,
+-                    "position": {"x": x, "y": y, "unit": unit},
+-                    "reference": component_reference,
+-                    "value": value,
+-                    "rotation": component_rotation,
+-                    "layer": layer,
+-                }
+-            )
+-
+-            if result["success"]:
+-                placed.append(result["component"])
+-
++            ref = f"{reference_prefix}{i + 1}"
++            component_rotation = angle + rotation_offset  # point outward
++            self._clone_place(template, fpid, layer_id, layer, x * scale, y * scale,
++                              ref, value, component_rotation)
++            placed.append({
++                "reference": ref, "value": value or template.GetValue(),
++                "position": {"x": x, "y": y, "unit": unit},
++                "rotation": component_rotation, "layer": layer,
++            })
+         return placed
+ 
+     def _align_components_horizontally(
+diff --git a/python/commands/design_rules.py b/python/commands/design_rules.py
+index fbf15a7..527c81a 100644
+--- a/python/commands/design_rules.py
++++ b/python/commands/design_rules.py
+@@ -523,6 +523,761 @@ class DesignRuleCommands:
+         dy = max(0, max(box1.GetTop() - box2.GetBottom(), box2.GetTop() - box1.GetBottom()))
+         return math.hypot(dx, dy)
+ 
++    # ------------------------------------------------------------------
++    # Routing pre-flight + connectivity oracles (added for AI routing)
++    # ------------------------------------------------------------------
++
++    @staticmethod
++    def _pt_seg_dist_nm(px, py, ax, ay, bx, by) -> float:
++        """Distance (nm) from point (px,py) to segment (ax,ay)-(bx,by)."""
++        dx, dy = bx - ax, by - ay
++        if dx == 0 and dy == 0:
++            return math.hypot(px - ax, py - ay)
++        t = ((px - ax) * dx + (py - ay) * dy) / float(dx * dx + dy * dy)
++        t = max(0.0, min(1.0, t))
++        return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
++
++    @classmethod
++    def _seg_seg_dist_nm(cls, a1, a2, b1, b2) -> float:
++        """Minimum distance (nm) between segment a1-a2 and segment b1-b2.
++
++        Returns 0 if they intersect. a*/b* are (x,y) tuples in nm.
++        """
++        def ccw(p, q, r):
++            return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
++        d1, d2 = ccw(b1, b2, a1), ccw(b1, b2, a2)
++        d3, d4 = ccw(a1, a2, b1), ccw(a1, a2, b2)
++        if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)):
++            return 0.0
++        return min(
++            cls._pt_seg_dist_nm(a1[0], a1[1], b1[0], b1[1], b2[0], b2[1]),
++            cls._pt_seg_dist_nm(a2[0], a2[1], b1[0], b1[1], b2[0], b2[1]),
++            cls._pt_seg_dist_nm(b1[0], b1[1], a1[0], a1[1], a2[0], a2[1]),
++            cls._pt_seg_dist_nm(b2[0], b2[1], a1[0], a1[1], a2[0], a2[1]),
++        )
++
++    @staticmethod
++    def _item_radius_nm(item) -> float:
++        """Conservative bounding radius (nm) — half the bbox diagonal."""
++        try:
++            bb = item.GetBoundingBox()
++            return math.hypot(bb.GetWidth(), bb.GetHeight()) / 2.0
++        except Exception:
++            return 0.0
++
++    def _point_from(self, spec, default_unit="mm"):
++        """(x_nm, y_nm) from a {x,y,unit} spec using pcbnew.FromMM etc."""
++        import pcbnew
++        unit = (spec.get("unit") or default_unit).lower()
++        x, y = float(spec["x"]), float(spec["y"])
++        if unit == "mm":
++            return pcbnew.FromMM(x), pcbnew.FromMM(y)
++        if unit == "inch":
++            return pcbnew.FromMils(x * 1000), pcbnew.FromMils(y * 1000)
++        return pcbnew.FromMils(x), pcbnew.FromMils(y)  # mil
++
++    def _required_clearance_nm(self, params):
++        """Clearance (nm): explicit param (mm) else board min clearance."""
++        import pcbnew
++        c = params.get("clearance")
++        if c is not None:
++            return pcbnew.FromMM(float(c))
++        try:
++            return self.board.GetDesignSettings().m_MinClearance
++        except Exception:
++            return pcbnew.FromMM(0.2)
++
++    def check_route_path(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Pre-flight a proposed trace: would a segment of the given width on the
++        given layer collide with existing copper of *other* nets?
++
++        Returns collides + the offending items and the nearest gap, WITHOUT
++        modifying the board. Geometry uses centerline distance minus half-widths
++        (item shapes approximated by their bounding radius — conservative on
++        item size). Run this before route_trace to stop the fine-pitch shorts.
++        """
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            a = self._point_from(params["start"])
++            b = self._point_from(params["end"])
++            width_nm = pcbnew.FromMM(float(params.get("width", 0.25)))
++            net = params.get("net")
++            req = self._required_clearance_nm(params)
++            layer_name = params.get("layer", "F.Cu")
++            try:
++                layer_id = self.board.GetLayerID(layer_name)
++            except Exception:
++                layer_id = pcbnew.F_Cu if layer_name == "F.Cu" else pcbnew.B_Cu
++
++            hits = []
++
++            def consider(kind, ref, other_net, gap_nm, pos_nm):
++                if gap_nm < req:
++                    hits.append({
++                        "type": kind, "ref": ref, "net": other_net,
++                        "gapMm": round(gap_nm / 1e6, 4),
++                        "pos": {"x": round(pos_nm[0] / 1e6, 3), "y": round(pos_nm[1] / 1e6, 3)},
++                    })
++
++            for trk in self.board.GetTracks():
++                if net is not None and trk.GetNetname() == net:
++                    continue
++                is_via = isinstance(trk, pcbnew.PCB_VIA)
++                if not is_via and trk.GetLayer() != layer_id:
++                    continue
++                if is_via and not trk.IsOnLayer(layer_id):
++                    continue
++                if is_via:
++                    p = trk.GetPosition()
++                    # PCB_VIA.GetWidth() needs a layer arg in KiCad 10; use bbox radius.
++                    gap = self._pt_seg_dist_nm(p.x, p.y, a[0], a[1], b[0], b[1]) \
++                        - self._item_radius_nm(trk) - width_nm / 2.0
++                    consider("via", None, trk.GetNetname(), gap, (p.x, p.y))
++                else:
++                    s, e = trk.GetStart(), trk.GetEnd()
++                    gap = self._seg_seg_dist_nm((a[0], a[1]), (b[0], b[1]), (s.x, s.y), (e.x, e.y)) \
++                        - trk.GetWidth() / 2.0 - width_nm / 2.0
++                    consider("track", None, trk.GetNetname(), gap, (s.x, s.y))
++
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    if net is not None and pad.GetNetname() == net:
++                        continue
++                    if not (pad.IsOnLayer(layer_id) or pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
++                            or pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH):
++                        continue
++                    p = pad.GetPosition()
++                    gap = self._pt_seg_dist_nm(p.x, p.y, a[0], a[1], b[0], b[1]) \
++                        - self._item_radius_nm(pad) - width_nm / 2.0
++                    consider("pad", f"{fp.GetReference()}.{pad.GetPadName()}",
++                             pad.GetNetname(), gap, (p.x, p.y))
++
++            hits.sort(key=lambda h: h["gapMm"])
++            return {
++                "success": True,
++                "collides": len(hits) > 0,
++                "requiredClearanceMm": round(req / 1e6, 4),
++                "nearestGapMm": hits[0]["gapMm"] if hits else None,
++                "collisions": hits[:25],
++                "collisionCount": len(hits),
++            }
++        except Exception as e:
++            logger.error(f"check_route_path failed: {e}")
++            return {"success": False, "message": "check_route_path failed", "errorDetails": str(e)}
++
++    def can_place_via(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Pre-flight a via: is (x,y) clear of other-net copper AND any hole?
++
++        A via spans all copper layers, so this checks every layer. Holes (PTH/
++        NPTH pads, e.g. mounting pegs) block regardless of net. No board change.
++        """
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            cx, cy = self._point_from(params)
++            via_r = pcbnew.FromMM(float(params.get("diameter", 0.6))) / 2.0
++            net = params.get("net")
++            req = self._required_clearance_nm(params)
++            blockers = []
++
++            def consider(kind, ref, other_net, gap_nm, pos_nm, reason):
++                if gap_nm < req:
++                    blockers.append({
++                        "type": kind, "ref": ref, "net": other_net, "reason": reason,
++                        "gapMm": round(gap_nm / 1e6, 4),
++                        "pos": {"x": round(pos_nm[0] / 1e6, 3), "y": round(pos_nm[1] / 1e6, 3)},
++                    })
++
++            for trk in self.board.GetTracks():
++                if net is not None and trk.GetNetname() == net:
++                    continue
++                p = trk.GetPosition() if isinstance(trk, pcbnew.PCB_VIA) else None
++                if p is not None:
++                    gap = math.hypot(cx - p.x, cy - p.y) - via_r - self._item_radius_nm(trk)
++                    consider("via", None, trk.GetNetname(), gap, (p.x, p.y), "copper")
++                else:
++                    s, e = trk.GetStart(), trk.GetEnd()
++                    gap = self._pt_seg_dist_nm(cx, cy, s.x, s.y, e.x, e.y) - via_r - trk.GetWidth() / 2.0
++                    consider("track", None, trk.GetNetname(), gap, (s.x, s.y), "copper")
++
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    is_hole = pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH)
++                    same_net = net is not None and pad.GetNetname() == net
++                    if same_net and not is_hole:
++                        continue  # own-net copper pad is fine; a hole never is
++                    p = pad.GetPosition()
++                    gap = math.hypot(cx - p.x, cy - p.y) - via_r - self._item_radius_nm(pad)
++                    consider("pad", f"{fp.GetReference()}.{pad.GetPadName()}",
++                             pad.GetNetname(), gap, (p.x, p.y),
++                             "hole" if is_hole else "copper")
++
++            blockers.sort(key=lambda h: h["gapMm"])
++            return {
++                "success": True,
++                "canPlace": len(blockers) == 0,
++                "requiredClearanceMm": round(req / 1e6, 4),
++                "nearestGapMm": blockers[0]["gapMm"] if blockers else None,
++                "blockers": blockers[:25],
++                "blockerCount": len(blockers),
++            }
++        except Exception as e:
++            logger.error(f"can_place_via failed: {e}")
++            return {"success": False, "message": "can_place_via failed", "errorDetails": str(e)}
++
++    def get_unconnected_items(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """The routing-completeness oracle: how many connections remain unrouted,
++        accounting for existing tracks AND filled zones.
++
++        Count comes from pcbnew connectivity (zone-aware, instant). The per-pad
++        item list comes from kicad-cli DRC's ``unconnected_items`` (authoritative)
++        unless detail=false. fullyRouted==True means the board is done.
++        """
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            count = None
++            try:
++                self.board.BuildConnectivity()
++                count = int(self.board.GetConnectivity().GetUnconnectedCount(False))
++            except Exception as e:
++                logger.warning(f"GetUnconnectedCount failed: {e}")
++
++            items = []
++            detail_error = None
++            if params.get("detail", True):
++                import json
++                import subprocess
++                import tempfile
++                board_file = self.board.GetFileName()
++                kicad_cli = self._find_kicad_cli()
++                if not board_file or not os.path.exists(board_file):
++                    detail_error = "board not saved; per-item detail needs a saved .kicad_pcb"
++                elif not kicad_cli:
++                    detail_error = "kicad-cli not found; returning count only"
++                else:
++                    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
++                        out = tmp.name
++                    try:
++                        subprocess.run(
++                            [kicad_cli, "pcb", "drc", "--format", "json", "--output", out,
++                             "--units", "mm", board_file],
++                            capture_output=True, text=True, timeout=int(params.get("timeoutSec", 300)),
++                        )
++                        with open(out, "r", encoding="utf-8") as f:
++                            report = json.load(f)
++                        for v in report.get("unconnected_items", []):
++                            eps = [{"desc": it.get("description"),
++                                    "pos": it.get("pos")} for it in v.get("items", [])]
++                            items.append({"description": v.get("description"), "endpoints": eps})
++                    except Exception as e:
++                        detail_error = f"DRC detail failed: {e}"
++                    finally:
++                        try:
++                            os.unlink(out)
++                        except Exception:
++                            pass
++
++            effective = count if count is not None else len(items)
++            result = {
++                "success": True,
++                "unconnectedCount": effective,
++                "fullyRouted": effective == 0,
++                "items": items,
++            }
++            if detail_error:
++                result["detailNote"] = detail_error
++            return result
++        except Exception as e:
++            logger.error(f"get_unconnected_items failed: {e}")
++            return {"success": False, "message": "get_unconnected_items failed", "errorDetails": str(e)}
++
++    def get_free_space(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Keepout-aware free-space map: over a region, return the grid points where
++        a pad/via of ``probeDiameter`` fits clear of other-net copper AND holes on
++        the given layer. Use it to place power-injection pads etc. without probing.
++        """
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            region = params.get("region")
++            if not region or len(region) != 4:
++                return {"success": False, "message": "Missing region",
++                        "errorDetails": "region [x1,y1,x2,y2] in mm is required"}
++            x1, y1, x2, y2 = (float(v) for v in region)
++            x1, x2 = min(x1, x2), max(x1, x2)
++            y1, y2 = min(y1, y2), max(y1, y2)
++            grid = float(params.get("gridMm", 1.0))
++            probe_r = pcbnew.FromMM(float(params.get("probeDiameter", 0.6))) / 2.0
++            net = params.get("net")
++            req = self._required_clearance_nm(params)
++            layer_name = params.get("layer", "F.Cu")
++            try:
++                layer_id = self.board.GetLayerID(layer_name)
++            except Exception:
++                layer_id = pcbnew.F_Cu if layer_name == "F.Cu" else pcbnew.B_Cu
++
++            nx = int((x2 - x1) / grid) + 1
++            ny = int((y2 - y1) / grid) + 1
++            if nx * ny > 4000:
++                return {"success": False, "message": "Grid too fine",
++                        "errorDetails": f"{nx*ny} points > 4000; raise gridMm or shrink region"}
++
++            # Gather obstacles once.
++            obs = []
++            for trk in self.board.GetTracks():
++                onet = trk.GetNetname()
++                if isinstance(trk, pcbnew.PCB_VIA):
++                    p = trk.GetPosition()
++                    obs.append({"kind": "pt", "x": p.x, "y": p.y,
++                                "r": self._item_radius_nm(trk), "net": onet, "hole": False})
++                elif trk.GetLayer() == layer_id:
++                    s, e = trk.GetStart(), trk.GetEnd()
++                    obs.append({"kind": "seg", "seg": (s.x, s.y, e.x, e.y),
++                                "r": trk.GetWidth() / 2.0, "net": onet, "hole": False})
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    is_hole = pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH)
++                    if not (pad.IsOnLayer(layer_id) or is_hole):
++                        continue
++                    p = pad.GetPosition()
++                    obs.append({"kind": "pt", "x": p.x, "y": p.y,
++                                "r": self._item_radius_nm(pad), "net": pad.GetNetname(), "hole": is_hole})
++
++            gx = pcbnew.FromMM(grid)
++            px1, py1 = pcbnew.FromMM(x1), pcbnew.FromMM(y1)
++            px2, py2 = pcbnew.FromMM(x2), pcbnew.FromMM(y2)
++            free = []
++            y = py1
++            while y <= py2:
++                x = px1
++                while x <= px2:
++                    ok = True
++                    for ob in obs:
++                        if net is not None and ob["net"] == net and not ob["hole"]:
++                            continue
++                        if ob["kind"] == "pt":
++                            gap = math.hypot(x - ob["x"], y - ob["y"]) - probe_r - ob["r"]
++                        else:
++                            sx, sy, ex, ey = ob["seg"]
++                            gap = self._pt_seg_dist_nm(x, y, sx, sy, ex, ey) - probe_r - ob["r"]
++                        if gap < req:
++                            ok = False
++                            break
++                    if ok:
++                        free.append({"x": round(x / 1e6, 3), "y": round(y / 1e6, 3)})
++                    x += gx
++                y += gx
++
++            return {"success": True, "layer": layer_name, "gridMm": grid,
++                    "probeDiameterMm": round(probe_r * 2 / 1e6, 3),
++                    "freePointCount": len(free), "freePoints": free[:2000]}
++        except Exception as e:
++            logger.error(f"get_free_space failed: {e}")
++            return {"success": False, "message": "get_free_space failed", "errorDetails": str(e)}
++
++    @staticmethod
++    def _parse_price_tier(price_json: str, total_qty: int):
++        """Unit price for the tier covering total_qty. price_json like
++        '1-99:0.0737,100-299:0.0587,...' (tiers ascending)."""
++        try:
++            best = None
++            for seg in price_json.split(","):
++                rng, price = seg.split(":")
++                lo = rng.split("-")[0].strip()
++                lo = int(lo) if lo.isdigit() else 1
++                if total_qty >= lo:
++                    best = float(price)
++            return round(best, 5) if best is not None else None
++        except Exception:
++            return None
++
++    def _lcsc_of_footprint(self, fp):
++        for getter in ("LCSC", "LCSC Part #", "JLCPCB"):
++            try:
++                v = fp.GetFieldText(getter)
++                if v and v.strip().upper().startswith("C"):
++                    return v.strip()
++            except Exception:
++                pass
++        try:
++            for fld in fp.GetFields():
++                nm = fld.GetName().lower()
++                if "lcsc" in nm or "jlc" in nm:
++                    v = (fld.GetText() or "").strip()
++                    if v.upper().startswith("C"):
++                        return v
++        except Exception:
++            pass
++        return None
++
++    def estimate_cost(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Rough manufacturing cost: PCB fab + SMT assembly + parts. Parts are priced
++        from the local JLCPCB DB at the requested quantity tier; Basic parts have no
++        per-part setup fee, Extended do. All rates are approximate & overridable — a
++        planning estimate, NOT a quote."""
++        try:
++            import os
++            import sqlite3
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            qty = int(params.get("quantity", 5))
++            pcb_base = float(params.get("pcbBaseUsd", 2.0))
++            assembly_setup = float(params.get("assemblySetupUsd", 8.0))
++            extended_fee = float(params.get("extendedPartFeeUsd", 3.0))
++            joint_rate = float(params.get("perJointUsd", 0.0017))
++
++            try:
++                bb = self.board.GetBoardEdgesBoundingBox()
++                w_mm, h_mm = bb.GetWidth() / 1e6, bb.GetHeight() / 1e6
++                area_cm2 = (w_mm * h_mm) / 100.0
++            except Exception:
++                w_mm = h_mm = area_cm2 = 0.0
++
++            placements = 0
++            joints = 0
++            parts = {}
++            unmatched = []
++            for fp in self.board.GetFootprints():
++                npads = len(list(fp.Pads()))
++                if npads == 0:
++                    continue
++                placements += 1
++                joints += npads
++                lc = self._lcsc_of_footprint(fp)
++                if lc:
++                    parts[lc] = parts.get(lc, 0) + 1
++                else:
++                    unmatched.append(fp.GetReference())
++
++            parts_cost = 0.0
++            extended_unique = basic_unique = 0
++            unpriced = []
++            try:
++                from utils.platform_helper import PlatformHelper
++                db = os.path.join(str(PlatformHelper.get_data_dir()), "jlcpcb_parts.db")
++            except Exception:
++                db = os.path.join(os.path.expanduser("~"), ".kicad-mcp", "data", "jlcpcb_parts.db")
++            if os.path.exists(db) and parts:
++                con = sqlite3.connect(db)
++                for lc, cnt in parts.items():
++                    row = con.execute(
++                        "SELECT library_type, price_json, stock FROM components WHERE lcsc=?",
++                        (lc,)).fetchone()
++                    if not row:
++                        unpriced.append(lc)
++                        continue
++                    lib, price_json, _stock = row
++                    unit = self._parse_price_tier(price_json or "", qty * cnt)
++                    parts_cost += (unit or 0.0) * cnt * qty
++                    if lib == "Extended":
++                        extended_unique += 1
++                    else:
++                        basic_unique += 1
++                con.close()
++            elif not os.path.exists(db):
++                unpriced = list(parts.keys())
++
++            pcb_cost = pcb_base
++            if qty > 5:
++                pcb_cost += (qty - 5) * (pcb_base / 5.0) * 0.6
++            if area_cm2 > 100:
++                pcb_cost *= area_cm2 / 100.0
++            assembly = assembly_setup + extended_unique * extended_fee + joints * joint_rate * qty
++            total = pcb_cost + assembly + parts_cost
++
++            return {
++                "success": True,
++                "quantity": qty,
++                "board": {"width_mm": round(w_mm, 2), "height_mm": round(h_mm, 2),
++                          "area_cm2": round(area_cm2, 2)},
++                "counts": {"placements": placements, "joints": joints, "uniqueParts": len(parts),
++                           "basicParts": basic_unique, "extendedParts": extended_unique,
++                           "unmatchedFootprints": unmatched, "unpricedLcsc": unpriced},
++                "costUsd": {"pcbFab": round(pcb_cost, 2), "assembly": round(assembly, 2),
++                            "parts": round(parts_cost, 2), "total": round(total, 2)},
++                "assumptions": {"pcbBaseUsd": pcb_base, "assemblySetupUsd": assembly_setup,
++                                "extendedPartFeeUsd": extended_fee, "perJointUsd": joint_rate},
++                "note": ("Rough planning estimate (JLCPCB-style economy rates), NOT a quote. "
++                         "Unmatched footprints have no LCSC field; unpriced LCSC weren't in the DB."),
++            }
++        except Exception as e:
++            logger.error(f"estimate_cost failed: {e}")
++            return {"success": False, "message": "estimate_cost failed", "errorDetails": str(e)}
++
++    def audit_decoupling(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Heuristic power-integrity lint: for each IC power net, is there a
++        decoupling cap (cap-to-GND on that net) within ``maxDistanceMm`` of an IC
++        pad on it? Flags power nets with no nearby cap. Heuristic (net-name +
++        geometry) — not a substitute for review."""
++        try:
++            import re as _re
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            max_d_nm = float(params.get("maxDistanceMm", 5.0)) * 1e6
++            min_pins = int(params.get("minIcPins", 4))
++            gnd_re = _re.compile(r"(^|/)(GND|GROUND|VSS|[AD]GND|VEE)\b|GND$", _re.I)
++            pwr_re = _re.compile(r"(VCC|VDD|VBAT|VIN|VOUT|AVDD|DVDD|VREF|\+?\d+V\d*|\+\d+)", _re.I)
++
++            def is_gnd(n):
++                return bool(n) and bool(gnd_re.search(n))
++
++            def is_pwr(n):
++                return bool(n) and not is_gnd(n) and bool(pwr_re.search(n))
++
++            # decoupling caps: ref C*, 2 pads, one on GND -> the other net is "decoupled"
++            decap = {}
++            for fp in self.board.GetFootprints():
++                pads = list(fp.Pads())
++                if not fp.GetReference().upper().startswith("C") or len(pads) != 2:
++                    continue
++                nets = [p.GetNetname() for p in pads]
++                if any(is_gnd(n) for n in nets):
++                    other = [n for n in nets if not is_gnd(n)]
++                    if other and other[0]:
++                        pos = fp.GetPosition()
++                        decap.setdefault(other[0], []).append((pos.x, pos.y))
++
++            results = []
++            missing = 0
++            for fp in self.board.GetFootprints():
++                ref = fp.GetReference()
++                pads = list(fp.Pads())
++                if not (ref.upper().startswith(("U", "IC")) or len(pads) >= min_pins):
++                    continue
++                padnets = {}
++                for pad in pads:
++                    n = pad.GetNetname()
++                    if is_pwr(n):
++                        p = pad.GetPosition()
++                        padnets.setdefault(n, []).append((p.x, p.y))
++                for n, positions in padnets.items():
++                    caps = decap.get(n, [])
++                    nearest = None
++                    for (px, py) in positions:
++                        for (cx, cy) in caps:
++                            d = math.hypot(px - cx, py - cy)
++                            if nearest is None or d < nearest:
++                                nearest = d
++                    ok = nearest is not None and nearest <= max_d_nm
++                    results.append({"ref": ref, "net": n, "decoupled": ok,
++                                    "nearestCapMm": round(nearest / 1e6, 3) if nearest is not None else None})
++                    if not ok:
++                        missing += 1
++
++            results.sort(key=lambda r: (r["decoupled"], r["ref"]))
++            return {"success": True, "maxDistanceMm": max_d_nm / 1e6,
++                    "powerNetsChecked": len(results), "undecoupledCount": missing,
++                    "pins": results[:200],
++                    "note": ("Heuristic (net-name + geometry). 'decoupled:false' = no cap-to-GND on "
++                             "that net within maxDistanceMm of an IC pad. Verify against the schematic.")}
++        except Exception as e:
++            logger.error(f"audit_decoupling failed: {e}")
++            return {"success": False, "message": "audit_decoupling failed", "errorDetails": str(e)}
++
++    def run_dfm(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Design-for-manufacturing check against FAB limits (defaults = JLCPCB
++        economy 2-layer). Complements run_drc (which checks the board's OWN rules)
++        by checking hard fab limits: min trace, min drill, min via, annular ring,
++        hole-to-hole, and copper-to-edge (bbox-approx). All limits overridable (mm).
++        """
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            NM = 1e6
++            # Defaults = JLCPCB economy 2-layer 1oz published limits.
++            lim = {
++                "minTraceMm": float(params.get("minTraceMm", 0.127)),      # 5 mil
++                "minDrillMm": float(params.get("minDrillMm", 0.2)),         # PTH floor
++                "minViaDiaMm": float(params.get("minViaDiaMm", 0.5)),       # via pad
++                "minAnnularMm": float(params.get("minAnnularMm", 0.15)),    # 6 mil
++                "minHoleToHoleMm": float(params.get("minHoleToHoleMm", 0.254)),  # 10 mil
++                "minEdgeClearanceMm": float(params.get("minEdgeClearanceMm", 0.3)),
++            }
++            issues = []
++
++            def add(rule, detail, pos=None):
++                v = {"rule": rule, "detail": detail}
++                if pos is not None:
++                    v["pos"] = {"x": round(pos[0] / NM, 3), "y": round(pos[1] / NM, 3)}
++                issues.append(v)
++
++            holes = []  # (x_nm, y_nm, radius_nm)
++            for trk in self.board.GetTracks():
++                if isinstance(trk, pcbnew.PCB_VIA):
++                    p = trk.GetPosition()
++                    drill = trk.GetDrillValue()
++                    dia = self._item_radius_nm(trk) * 2.0  # bbox-based (GetWidth needs a layer in KiCad 10)
++                    if drill / NM < lim["minDrillMm"]:
++                        add("min_drill", f"via drill {drill/NM:.3f} < {lim['minDrillMm']} mm", (p.x, p.y))
++                    if dia / NM < lim["minViaDiaMm"]:
++                        add("min_via", f"via dia {dia/NM:.3f} < {lim['minViaDiaMm']} mm", (p.x, p.y))
++                    if (dia - drill) / 2.0 / NM < lim["minAnnularMm"]:
++                        add("annular_ring", f"via annular {(dia-drill)/2/NM:.3f} < {lim['minAnnularMm']} mm", (p.x, p.y))
++                    holes.append((p.x, p.y, drill / 2.0))
++                else:
++                    if trk.GetWidth() / NM < lim["minTraceMm"]:
++                        s = trk.GetStart()
++                        add("min_trace", f"trace {trk.GetWidth()/NM:.3f} < {lim['minTraceMm']} mm", (s.x, s.y))
++
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    try:
++                        drill = pad.GetDrillSize().x
++                    except Exception:
++                        drill = 0
++                    if drill <= 0:
++                        continue
++                    p = pad.GetPosition()
++                    if drill / NM < lim["minDrillMm"]:
++                        add("min_drill", f"{fp.GetReference()} pad drill {drill/NM:.3f} < {lim['minDrillMm']} mm", (p.x, p.y))
++                    try:
++                        pad_min = min(pad.GetSize().x, pad.GetSize().y)
++                        if (pad_min - drill) / 2.0 / NM < lim["minAnnularMm"]:
++                            add("annular_ring", f"{fp.GetReference()} annular {(pad_min-drill)/2/NM:.3f} < {lim['minAnnularMm']} mm", (p.x, p.y))
++                    except Exception:
++                        pass
++                    holes.append((p.x, p.y, drill / 2.0))
++
++            # hole-to-hole (capped O(n^2))
++            if len(holes) <= 1500:
++                for i in range(len(holes)):
++                    xi, yi, ri = holes[i]
++                    for j in range(i + 1, len(holes)):
++                        xj, yj, rj = holes[j]
++                        gap = (math.hypot(xi - xj, yi - yj) - ri - rj) / NM
++                        if gap < lim["minHoleToHoleMm"]:
++                            add("hole_to_hole", f"holes {gap:.3f} < {lim['minHoleToHoleMm']} mm apart", (xi, yi))
++
++            # copper-to-edge (bbox approximation)
++            try:
++                edge = self.board.GetBoardEdgesBoundingBox()
++                el, er_, et, eb = edge.GetLeft(), edge.GetRight(), edge.GetTop(), edge.GetBottom()
++                minedge_nm = lim["minEdgeClearanceMm"] * NM
++                for trk in self.board.GetTracks():
++                    bb = trk.GetBoundingBox()
++                    d = min(bb.GetLeft() - el, er_ - bb.GetRight(), bb.GetTop() - et, eb - bb.GetBottom())
++                    if d < minedge_nm:
++                        c = trk.GetPosition()
++                        add("copper_to_edge", f"copper {max(d,0)/NM:.3f} < {lim['minEdgeClearanceMm']} mm from board edge (bbox approx)", (c.x, c.y))
++            except Exception:
++                pass
++
++            by_rule = {}
++            for v in issues:
++                by_rule[v["rule"]] = by_rule.get(v["rule"], 0) + 1
++            return {
++                "success": True,
++                "pass": len(issues) == 0,
++                "limits": lim,
++                "violationCount": len(issues),
++                "byRule": by_rule,
++                "violations": issues[:200],
++                "note": "Fab-limit check (JLCPCB economy 2-layer defaults). copper_to_edge is a bbox approximation. Run run_drc for the board's own electrical/spacing rules.",
++            }
++        except Exception as e:
++            logger.error(f"run_dfm failed: {e}")
++            return {"success": False, "message": "run_dfm failed", "errorDetails": str(e)}
++
++    def set_stackup(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Read (and optionally set) board stackup basics: total thickness and copper
++        layer count. Reports the effective outer-layer dielectric height for microstrip
++        impedance. NOTE: KiCad's detailed per-dielectric stackup isn't exposed to Python
++        (edit that in the GUI); this covers thickness + layer count. Auto-saved if set."""
++        try:
++            import pcbnew
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            ds = self.board.GetDesignSettings()
++            changed = []
++            if params.get("boardThicknessMm") is not None:
++                ds.SetBoardThickness(int(pcbnew.FromMM(float(params["boardThicknessMm"]))))
++                changed.append("boardThickness")
++            if params.get("copperLayerCount") is not None:
++                self.board.SetCopperLayerCount(int(params["copperLayerCount"]))
++                changed.append("copperLayerCount")
++            thick_mm = ds.GetBoardThickness() / 1e6
++            n_cu = self.board.GetCopperLayerCount()
++            copper_mm = float(params.get("copperOz", 1.0)) * 0.035
++            diel_h = round(max(thick_mm - 2 * copper_mm, 0.0), 3) if n_cu <= 2 else None
++            return {
++                "success": True, "changed": changed,
++                "boardThicknessMm": round(thick_mm, 3), "copperLayerCount": n_cu,
++                "outerDielectricHeightMm": diel_h,
++                "note": ("Detailed per-layer dielectric stackup isn't exposed to Python (edit in GUI). "
++                         "outerDielectricHeightMm feeds calc_impedance for 2-layer microstrip; for >2 "
++                         "layers set dielectricHeight explicitly from your fab's stackup."),
++            }
++        except Exception as e:
++            logger.error(f"set_stackup failed: {e}")
++            return {"success": False, "message": "set_stackup failed", "errorDetails": str(e)}
++
++    def calc_trace_width(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """IPC-2221 minimum trace width for a target current. Board-independent.
++        Approximate — derate for long runs / vias / high ambient."""
++        try:
++            current = float(params.get("current"))
++            temp_rise = float(params.get("tempRise", 10.0))
++            copper_oz = float(params.get("copperOz", 1.0))
++            layer = params.get("layer", "external")
++            k = 0.048 if layer == "external" else 0.024  # IPC-2221 constants
++            area_mils2 = (current / (k * (temp_rise ** 0.44))) ** (1.0 / 0.725)
++            thickness_mils = copper_oz * 1.378  # 1 oz ≈ 1.378 mils
++            width_mils = area_mils2 / thickness_mils
++            return {
++                "success": True,
++                "widthMm": round(width_mils * 0.0254, 4),
++                "widthMils": round(width_mils, 2),
++                "crossSectionMils2": round(area_mils2, 2),
++                "assumptions": {"current_A": current, "tempRise_C": temp_rise,
++                                "copper_oz": copper_oz, "layer": layer, "standard": "IPC-2221"},
++                "note": "Approximation; derate for long runs, vias, ambient. Use a field solver when critical.",
++            }
++        except (TypeError, ValueError) as e:
++            return {"success": False, "message": "calc_trace_width: bad params",
++                    "errorDetails": f"'current' (amps) is required. {e}"}
++
++    def calc_impedance(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Approximate controlled-impedance: single-ended microstrip or stripline,
++        plus differential if edge-to-edge ``spacing`` is given. FR4 er≈4.3."""
++        try:
++            import math as _m
++            typ = params.get("type", "microstrip")
++            w = float(params.get("traceWidth"))
++            h = float(params.get("dielectricHeight"))
++            t = float(params.get("traceThickness", 0.035))
++            er = float(params.get("er", 4.3))
++            if typ == "stripline":
++                zo = (60.0 / _m.sqrt(er)) * _m.log(4.0 * h / (0.67 * _m.pi * (0.8 * w + t)))
++            else:
++                zo = (87.0 / _m.sqrt(er + 1.41)) * _m.log(5.98 * h / (0.8 * w + t))
++            out = {"success": True, "type": typ, "singleEndedOhms": round(zo, 2),
++                   "assumptions": {"traceWidth_mm": w, "dielectricHeight_mm": h,
++                                   "traceThickness_mm": t, "er": er},
++                   "note": "Closed-form approximation; use a 2D field solver for tight tolerances."}
++            s = params.get("spacing")
++            if s is not None:
++                s = float(s)
++                out["differentialOhms"] = round(2.0 * zo * (1.0 - 0.48 * _m.exp(-0.96 * s / h)), 2)
++                out["assumptions"]["spacing_mm"] = s
++            return out
++        except (TypeError, ValueError) as e:
++            return {"success": False, "message": "calc_impedance: bad params",
++                    "errorDetails": f"traceWidth & dielectricHeight (mm) required. {e}"}
++
+     def run_drc(self, params: Dict[str, Any]) -> Dict[str, Any]:
+         """Run Design Rule Check using kicad-cli"""
+         import json
+diff --git a/python/commands/freerouting.py b/python/commands/freerouting.py
+index 7bd1652..c7bbf63 100644
+--- a/python/commands/freerouting.py
++++ b/python/commands/freerouting.py
+@@ -734,15 +734,51 @@ class FreeroutingCommands:
+                 "errorDetails": str(e),
+             }
+ 
++        stripped_wiring = False
++        if not params.get("includeWiring", True):
++            try:
++                with open(output_path, "r", encoding="utf-8") as f:
++                    dsn_text = f.read()
++                new_text = self._strip_wiring_block(dsn_text)
++                if new_text != dsn_text:
++                    with open(output_path, "w", encoding="utf-8") as f:
++                        f.write(new_text)
++                    stripped_wiring = True
++            except Exception as e:
++                logger.warning(f"Could not strip (wiring) block from DSN: {e}")
++
+         file_size = os.path.getsize(output_path) if os.path.isfile(output_path) else 0
+         return {
+             "success": True,
+             "message": f"Exported DSN to {output_path}",
+             "path": output_path,
+             "size_bytes": file_size,
++            "wiringStripped": stripped_wiring,
+             "netClasses": netclass_report,
+         }
+ 
++    @staticmethod
++    def _strip_wiring_block(text: str) -> str:
++        """Remove the top-level ``(wiring ...)`` s-expression from a Specctra DSN
++        so a re-route starts clean (re-routing WITH existing wiring rips up good
++        routing — 4 -> 17 unrouted on NanoV1). Paren-balanced; rest untouched."""
++        idx = text.find("(wiring")
++        if idx == -1:
++            return text
++        depth = 0
++        i = idx
++        n = len(text)
++        while i < n:
++            ch = text[i]
++            if ch == "(":
++                depth += 1
++            elif ch == ")":
++                depth -= 1
++                if depth == 0:
++                    return text[:idx] + text[i + 1:]
++            i += 1
++        return text
++
+     def _board_net_names(self) -> List[str]:
+         """All net names currently on the loaded board (same enumeration as
+         ``get_nets_list``). Returns ``[]`` if no board or on any read error."""
+diff --git a/python/commands/routing.py b/python/commands/routing.py
+index 8ea0a4a..903c4e7 100644
+--- a/python/commands/routing.py
++++ b/python/commands/routing.py
+@@ -1121,6 +1121,296 @@ class RoutingCommands:
+                 "errorDetails": str(e),
+             }
+ 
++    def delete_zone(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Delete copper pour zone(s). Select by ``id`` (UUID), ``index``,
++        ``net`` (all zones on that net), or ``all: true``. Replaces hand-editing
++        the .kicad_pcb. Auto-saved."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            zones = list(self.board.Zones())
++            zid = params.get("id")
++            index = params.get("index")
++            net = params.get("net")
++            if params.get("all"):
++                targets = list(zones)
++            elif zid is not None:
++                targets = [z for z in zones if z.m_Uuid.AsString() == zid]
++            elif index is not None:
++                i = int(index)
++                targets = [zones[i]] if 0 <= i < len(zones) else []
++            elif net is not None:
++                targets = [z for z in zones if z.GetNetname() == net]
++            else:
++                return {"success": False, "message": "No selector",
++                        "errorDetails": "Provide one of: id, index, net, or all=true"}
++            if not targets:
++                return {"success": False, "message": "No matching zone",
++                        "errorDetails": "Nothing matched the selector"}
++            removed = []
++            for z in targets:
++                try:
++                    layer = self.board.GetLayerName(z.GetLayer())
++                except Exception:
++                    layer = None
++                removed.append({"net": z.GetNetname(), "layer": layer,
++                                "id": z.m_Uuid.AsString()})
++                self.board.Remove(z)
++            return {"success": True, "removed": len(removed), "removedZones": removed,
++                    "remaining": len(list(self.board.Zones()))}
++        except Exception as e:
++            logger.error(f"delete_zone failed: {e}")
++            return {"success": False, "message": "delete_zone failed", "errorDetails": str(e)}
++
++    def remove_layer(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Reduce the copper stackup to ``copperLayerCount`` (even, >=2), e.g. 2
++        to convert a 4-layer board back to 2 layers. Replaces hand-editing the
++        layer table. Auto-saved."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            target = params.get("copperLayerCount")
++            if target is None:
++                return {"success": False, "message": "Missing copperLayerCount",
++                        "errorDetails": "Provide the target copper layer count, e.g. 2"}
++            target = int(target)
++            if target < 2 or target % 2 != 0:
++                return {"success": False, "message": "Invalid copperLayerCount",
++                        "errorDetails": "Must be an even number >= 2"}
++            before = self.board.GetCopperLayerCount()
++            self.board.SetCopperLayerCount(target)
++            return {"success": True, "copperLayerCountBefore": before,
++                    "copperLayerCount": self.board.GetCopperLayerCount()}
++        except Exception as e:
++            logger.error(f"remove_layer failed: {e}")
++            return {"success": False, "message": "remove_layer failed", "errorDetails": str(e)}
++
++    def chain_components(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Chain N components in order: ``refs[i].fromPad`` -> ``refs[i+1].toPad``,
++        creating one net per link. Collapses thousands of batch_connect entries into
++        one call (e.g. an LED strip: refs in serpentine order, fromPad='DOUT',
++        toPad='DIN'). Order is the caller's — refs are chained as given. Auto-saved."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            refs = params.get("refs")
++            from_pad = params.get("fromPad")
++            to_pad = params.get("toPad")
++            if not refs or len(refs) < 2 or not from_pad or not to_pad:
++                return {"success": False, "message": "Missing parameters",
++                        "errorDetails": "refs (>=2, in chain order), fromPad, and toPad are required"}
++            net_prefix = params.get("netPrefix", "CHAIN")
++
++            # Resolve every footprint up front so we fail before mutating anything.
++            fps = {}
++            for ref in refs:
++                fp = self.board.FindFootprintByReference(ref)
++                if not fp:
++                    return {"success": False, "message": "Component not found",
++                            "errorDetails": f"No footprint with reference '{ref}'"}
++                fps[ref] = fp
++
++            def find_pad(fp, name):
++                for pad in fp.Pads():
++                    if pad.GetPadName() == str(name):
++                        return pad
++                return None
++
++            netinfo = self.board.GetNetInfo()
++            links = []
++            for i in range(len(refs) - 1):
++                a_ref, b_ref = refs[i], refs[i + 1]
++                a_pad = find_pad(fps[a_ref], from_pad)
++                b_pad = find_pad(fps[b_ref], to_pad)
++                if a_pad is None:
++                    return {"success": False, "message": "Pad not found",
++                            "errorDetails": f"{a_ref} has no pad '{from_pad}'"}
++                if b_pad is None:
++                    return {"success": False, "message": "Pad not found",
++                            "errorDetails": f"{b_ref} has no pad '{to_pad}'"}
++                net_name = f"{net_prefix}{i + 1}"
++                nets_map = netinfo.NetsByName()
++                if nets_map.has_key(net_name):
++                    net = nets_map[net_name]
++                else:
++                    net = pcbnew.NETINFO_ITEM(self.board, net_name)
++                    self.board.Add(net)
++                a_pad.SetNet(net)
++                b_pad.SetNet(net)
++                links.append({"net": net_name,
++                              "from": f"{a_ref}.{from_pad}", "to": f"{b_ref}.{to_pad}"})
++
++            return {"success": True, "links": len(links), "chain": links}
++        except Exception as e:
++            logger.error(f"chain_components failed: {e}")
++            return {"success": False, "message": "chain_components failed", "errorDetails": str(e)}
++
++    def add_test_points(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Place a test via on each requested net (a probeable point), near an
++        existing pad of that net, offset by ``testOffsetMm``. Run run_drc after to
++        confirm clearances (move any that are flagged). Auto-saved."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            nets = params.get("nets")
++            if not nets:
++                return {"success": False, "message": "Missing nets",
++                        "errorDetails": "'nets' (list of net names) is required"}
++            offset = int(pcbnew.FromMM(float(params.get("testOffsetMm", 2.5))))
++            dia = int(pcbnew.FromMM(float(params.get("diameter", 0.9))))
++            drill = int(pcbnew.FromMM(float(params.get("drill", 0.4))))
++            netinfo = self.board.GetNetInfo()
++            nets_map = netinfo.NetsByName()
++            f_cu, b_cu = self.board.GetLayerID("F.Cu"), self.board.GetLayerID("B.Cu")
++
++            pad_of = {}
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    n = pad.GetNetname()
++                    if n in nets and n not in pad_of:
++                        pad_of[n] = pad.GetPosition()
++
++            placed, skipped = [], []
++            for n in nets:
++                if n not in pad_of:
++                    skipped.append({"net": n, "reason": "no pad found on this net"})
++                    continue
++                if not nets_map.has_key(n):
++                    skipped.append({"net": n, "reason": "net not found on board"})
++                    continue
++                p = pad_of[n]
++                via = pcbnew.PCB_VIA(self.board)
++                via.SetPosition(pcbnew.VECTOR2I(p.x + offset, p.y))
++                via.SetWidth(dia)
++                via.SetDrill(drill)
++                via.SetLayerPair(f_cu, b_cu)
++                via.SetNet(nets_map[n])
++                self.board.Add(via)
++                placed.append({"net": n, "diameterMm": round(dia / 1e6, 3),
++                               "pos": {"x": round((p.x + offset) / 1e6, 3), "y": round(p.y / 1e6, 3)}})
++
++            return {"success": True, "placed": len(placed), "testPoints": placed, "skipped": skipped,
++                    "note": "Test vias placed near an existing pad of each net. Run run_drc to confirm clearances."}
++        except Exception as e:
++            logger.error(f"add_test_points failed: {e}")
++            return {"success": False, "message": "add_test_points failed", "errorDetails": str(e)}
++
++    def highlight_net(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Return a net's copper geometry (track segments, vias, pads) + bounding box
++        + total length, so you can 'see' where a signal goes — then pass ``bbox`` to
++        get_board_2d_view(region=bbox) for a visual. Read-only."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            net = params.get("net")
++            if not net:
++                return {"success": False, "message": "Missing net",
++                        "errorDetails": "'net' name is required"}
++            segs, vias, pads = [], [], []
++            total = 0.0
++            bb = [1e18, 1e18, -1e18, -1e18]
++
++            def upd(x, y):
++                bb[0] = min(bb[0], x); bb[1] = min(bb[1], y)
++                bb[2] = max(bb[2], x); bb[3] = max(bb[3], y)
++
++            for trk in self.board.GetTracks():
++                if trk.GetNetname() != net:
++                    continue
++                if isinstance(trk, pcbnew.PCB_VIA):
++                    p = trk.GetPosition()
++                    vias.append({"x": round(p.x / 1e6, 3), "y": round(p.y / 1e6, 3)})
++                    upd(p.x, p.y)
++                else:
++                    s, e = trk.GetStart(), trk.GetEnd()
++                    segs.append({"from": {"x": round(s.x / 1e6, 3), "y": round(s.y / 1e6, 3)},
++                                 "to": {"x": round(e.x / 1e6, 3), "y": round(e.y / 1e6, 3)},
++                                 "layer": self.board.GetLayerName(trk.GetLayer())})
++                    try:
++                        total += trk.GetLength()
++                    except Exception:
++                        pass
++                    upd(s.x, s.y); upd(e.x, e.y)
++            for fp in self.board.GetFootprints():
++                for pad in fp.Pads():
++                    if pad.GetNetname() == net:
++                        p = pad.GetPosition()
++                        pads.append({"ref": fp.GetReference(), "pad": pad.GetPadName(),
++                                     "x": round(p.x / 1e6, 3), "y": round(p.y / 1e6, 3)})
++                        upd(p.x, p.y)
++            bbox = None
++            if bb[2] > -1e17:
++                bbox = [round(bb[0] / 1e6, 3), round(bb[1] / 1e6, 3),
++                        round(bb[2] / 1e6, 3), round(bb[3] / 1e6, 3)]
++            return {"success": True, "net": net, "bbox": bbox, "lengthMm": round(total / 1e6, 4),
++                    "segmentCount": len(segs), "viaCount": len(vias), "padCount": len(pads),
++                    "segments": segs[:500], "vias": vias, "pads": pads,
++                    "note": "Net copper geometry. Pass bbox to get_board_2d_view(region=bbox) for a visual."}
++        except Exception as e:
++            logger.error(f"highlight_net failed: {e}")
++            return {"success": False, "message": "highlight_net failed", "errorDetails": str(e)}
++
++    def get_trace_length(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Report routed copper length (mm) per net — sum of track/via segments.
++        Read-only. Pass ``nets`` to filter, else all nets that have copper."""
++        try:
++            if not self.board:
++                return {"success": False, "message": "No board is loaded",
++                        "errorDetails": "Load or create a board first"}
++            nets = params.get("nets")
++            nets_set = set(nets) if nets else None
++            by_net = {}
++            for trk in self.board.GetTracks():
++                nm = trk.GetNetname()
++                if not nm or (nets_set is not None and nm not in nets_set):
++                    continue
++                try:
++                    length = trk.GetLength()
++                except Exception:
++                    length = 0
++                by_net[nm] = by_net.get(nm, 0.0) + length
++            rows = [{"net": n, "lengthMm": round(v / 1e6, 4)} for n, v in sorted(by_net.items())]
++            return {"success": True, "count": len(rows), "nets": rows}
++        except Exception as e:
++            logger.error(f"get_trace_length failed: {e}")
++            return {"success": False, "message": "get_trace_length failed", "errorDetails": str(e)}
++
++    def match_lengths(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Compare a group of nets against the longest (or a target) and report how
++        much each must grow to match within tolerance. Report-only — does NOT
++        auto-insert meanders; grow the short nets or re-route."""
++        try:
++            nets = params.get("nets")
++            if not nets or len(nets) < 2:
++                return {"success": False, "message": "Need >=2 nets",
++                        "errorDetails": "Provide 'nets' with at least 2 net names"}
++            tol = float(params.get("toleranceMm", 0.1))
++            lr = self.get_trace_length({"nets": nets})
++            if not lr.get("success"):
++                return lr
++            lengths = {d["net"]: d["lengthMm"] for d in lr["nets"]}
++            for n in nets:
++                lengths.setdefault(n, 0.0)
++            target = float(params["targetMm"]) if params.get("targetMm") is not None \
++                else max(lengths.values())
++            rows = []
++            for n in nets:
++                length = lengths[n]
++                delta = round(target - length, 4)
++                rows.append({"net": n, "lengthMm": length, "addMm": max(delta, 0.0),
++                             "matched": abs(delta) <= tol})
++            return {"success": True, "targetMm": round(target, 4), "toleranceMm": tol,
++                    "allMatched": all(r["matched"] for r in rows), "nets": rows,
++                    "note": "Report only — grow shorter nets by 'addMm' (add meanders) or re-route."}
++        except Exception as e:
++            logger.error(f"match_lengths failed: {e}")
++            return {"success": False, "message": "match_lengths failed", "errorDetails": str(e)}
++
+     def modify_trace(self, params: Dict[str, Any]) -> Dict[str, Any]:
+         """Modify properties of an existing trace
+ 
+diff --git a/python/kicad_interface.py b/python/kicad_interface.py
+index 425f813..8d849f6 100644
+--- a/python/kicad_interface.py
++++ b/python/kicad_interface.py
+@@ -477,6 +477,10 @@ class KiCADInterface(SchematicHandlersMixin):
+             "get_board_info": self.board_commands.get_board_info,
+             "get_layer_list": self.board_commands.get_layer_list,
+             "get_board_2d_view": self.board_commands.get_board_2d_view,
++            "get_board_3d_view": self.board_commands.get_board_3d_view,
++            "import_gerber": self._handle_import_gerber,
++            "panelize_board": self._handle_panelize_board,
++            "diff_boards": self._handle_diff_boards,
+             "get_board_extents": self.board_commands.get_board_extents,
+             "add_board_outline": self.board_commands.add_board_outline,
+             "clear_board_outline": self.board_commands.clear_board_outline,
+@@ -509,6 +513,7 @@ class KiCADInterface(SchematicHandlersMixin):
+             "check_placement_clearance": self.component_commands.check_placement_clearance,
+             "move_footprint_text": self.component_commands.move_footprint_text,
+             "place_component_array": self.component_commands.place_component_array,
++            "autoplace_silkscreen": self.component_commands.autoplace_silkscreen,
+             "align_components": self.component_commands.align_components,
+             "check_courtyard_overlaps": self.component_commands.check_courtyard_overlaps,
+             "suggest_placement": self.component_commands.suggest_placement,
+@@ -516,6 +521,11 @@ class KiCADInterface(SchematicHandlersMixin):
+             "set_footprint_type": self.component_commands.set_footprint_type,
+             # Routing commands
+             "add_net": self.routing_commands.add_net,
++            "chain_components": self.routing_commands.chain_components,
++            "get_trace_length": self.routing_commands.get_trace_length,
++            "highlight_net": self.routing_commands.highlight_net,
++            "match_lengths": self.routing_commands.match_lengths,
++            "add_test_points": self.routing_commands.add_test_points,
+             "route_trace": self.routing_commands.route_trace,
+             "route_arc_trace": self.routing_commands.route_arc_trace,
+             "add_via": self.routing_commands.add_via,
+@@ -528,6 +538,8 @@ class KiCADInterface(SchematicHandlersMixin):
+             "get_nets_list": self.routing_commands.get_nets_list,
+             "create_netclass": self.routing_commands.create_netclass,
+             "add_copper_pour": self.routing_commands.add_copper_pour,
++            "delete_zone": self.routing_commands.delete_zone,
++            "remove_layer": self.routing_commands.remove_layer,
+             "route_differential_pair": self.routing_commands.route_differential_pair,
+             "refill_zones": self._handle_refill_zones,
+             # Design rule commands
+@@ -537,6 +549,16 @@ class KiCADInterface(SchematicHandlersMixin):
+             "get_drc_violations": self.design_rule_commands.get_drc_violations,
+             "assign_net_to_class": self.design_rule_commands.assign_net_to_class,
+             "check_clearance": self.design_rule_commands.check_clearance,
++            "check_route_path": self.design_rule_commands.check_route_path,
++            "can_place_via": self.design_rule_commands.can_place_via,
++            "get_unconnected_items": self.design_rule_commands.get_unconnected_items,
++            "get_free_space": self.design_rule_commands.get_free_space,
++            "run_dfm": self.design_rule_commands.run_dfm,
++            "estimate_cost": self.design_rule_commands.estimate_cost,
++            "calc_trace_width": self.design_rule_commands.calc_trace_width,
++            "calc_impedance": self.design_rule_commands.calc_impedance,
++            "audit_decoupling": self.design_rule_commands.audit_decoupling,
++            "set_stackup": self.design_rule_commands.set_stackup,
+             "set_layer_constraints": self.design_rule_commands.set_layer_constraints,
+             # Export commands
+             "export_gerber": self.export_commands.export_gerber,
+@@ -1173,6 +1195,7 @@ class KiCADInterface(SchematicHandlersMixin):
+         # reported success and wrote nothing to disk (#222).
+         "add_layer",
+         "place_component",
++        "place_component_array",
+         "move_component",
+         "rotate_component",
+         "delete_component",
+@@ -1192,12 +1215,18 @@ class KiCADInterface(SchematicHandlersMixin):
+         "add_board_text",
+         "move_footprint_text",
+         "add_copper_pour",
++        "delete_zone",
++        "remove_layer",
+         "refill_zones",
+         "import_svg_logo",
+         "sync_schematic_to_board",
+         "create_board_from_schematic",
+         "connect_passthrough",
+         "connect_to_net",
++        "chain_components",
++        "add_test_points",
++        "autoplace_silkscreen",
++        "set_stackup",
+         "set_footprint_type",
+     }
+ 
+@@ -1491,6 +1520,137 @@ class KiCADInterface(SchematicHandlersMixin):
+ 
+         return {"saved": True, "boardPath": board_path, "backup": backup_path}
+ 
++    def _handle_import_gerber(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Measure a Gerber+drill folder into geometry JSON (pads, holes, outline,
++        min pad spacing) in mm, via the gerbonara venv (Python 3.13). Gerbers carry
++        only copper+hole geometry — NO refdes/values/footprints/nets — so this is
++        measured reality for rebuilding with correct pitch, not an editable board."""
++        import json as _json
++        import os as _os
++        import subprocess as _sub
++
++        gerber_dir = params.get("gerberDir") or params.get("dir")
++        if not gerber_dir or not _os.path.isdir(gerber_dir):
++            return {"success": False, "message": "gerberDir not found",
++                    "errorDetails": f"Not a directory: {gerber_dir!r}"}
++        home = _os.path.expanduser("~")
++        venv_py = _os.path.join(home, ".kicad-mcp", "gerber-venv", "Scripts", "python.exe")
++        script = _os.path.join(home, ".kicad-mcp", "gerber_measure.py")
++        if not _os.path.isfile(venv_py) or not _os.path.isfile(script):
++            return {"success": False, "message": "Gerber importer not set up",
++                    "errorDetails": (f"Missing {venv_py} or {script}. gerbonara needs Python >=3.12: "
++                                     "create ~/.kicad-mcp/gerber-venv from a 3.12+ python and "
++                                     "`pip install gerbonara`.")}
++        try:
++            r = _sub.run([venv_py, script, gerber_dir], capture_output=True, text=True,
++                         timeout=int(params.get("timeoutSec", 120)))
++        except _sub.TimeoutExpired:
++            return {"success": False, "message": "Gerber import timed out"}
++        if not r.stdout.strip():
++            return {"success": False, "message": "Gerber import produced no output",
++                    "errorDetails": (r.stderr or "")[:500]}
++        try:
++            return _json.loads(r.stdout)
++        except Exception as e:
++            return {"success": False, "message": "Gerber import: unparseable output",
++                    "errorDetails": f"{e} :: {r.stdout[:300]}"}
++
++    def _handle_diff_boards(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Compare two .kicad_pcb revisions: added / removed / moved / changed
++        footprints (by reference), plus footprint/track/net counts."""
++        import os as _os
++        a, bp = params.get("boardA"), params.get("boardB")
++        if not a or not _os.path.isfile(a) or not bp or not _os.path.isfile(bp):
++            return {"success": False, "message": "boardA and boardB must be existing .kicad_pcb files",
++                    "errorDetails": f"A={a!r} B={bp!r}"}
++        try:
++            ba = pcbnew.LoadBoard(a)
++            bb = pcbnew.LoadBoard(bp)
++        except Exception as e:
++            return {"success": False, "message": "Board load failed", "errorDetails": str(e)}
++
++        def snap(board):
++            d = {}
++            for fp in board.GetFootprints():
++                p = fp.GetPosition()
++                try:
++                    rot = round(fp.GetOrientationDegrees(), 2)
++                except Exception:
++                    rot = 0.0
++                try:
++                    fpid = str(fp.GetFPID().GetLibItemName())
++                except Exception:
++                    fpid = ""
++                d[fp.GetReference()] = {"x": round(p.x / 1e6, 3), "y": round(p.y / 1e6, 3),
++                                        "rot": rot, "value": fp.GetValue(), "fpid": fpid}
++            return d
++
++        A, B = snap(ba), snap(bb)
++        added = sorted(r for r in B if r not in A)
++        removed = sorted(r for r in A if r not in B)
++        moved, changed = [], []
++        for r in sorted(set(A) & set(B)):
++            if (A[r]["x"], A[r]["y"], A[r]["rot"]) != (B[r]["x"], B[r]["y"], B[r]["rot"]):
++                moved.append({"ref": r, "from": {k: A[r][k] for k in ("x", "y", "rot")},
++                              "to": {k: B[r][k] for k in ("x", "y", "rot")}})
++            if (A[r]["value"], A[r]["fpid"]) != (B[r]["value"], B[r]["fpid"]):
++                changed.append({"ref": r, "from": {"value": A[r]["value"], "fpid": A[r]["fpid"]},
++                                "to": {"value": B[r]["value"], "fpid": B[r]["fpid"]}})
++
++        def counts(board):
++            return {"footprints": len(list(board.GetFootprints())),
++                    "tracks": len(list(board.GetTracks())),
++                    "nets": board.GetNetInfo().GetNetCount()}
++
++        return {"success": True,
++                "summary": {"added": len(added), "removed": len(removed),
++                            "moved": len(moved), "changed": len(changed)},
++                "added": added, "removed": removed, "moved": moved[:200], "changed": changed[:200],
++                "counts": {"boardA": counts(ba), "boardB": counts(bb)}}
++
++    def _handle_panelize_board(self, params: Dict[str, Any]) -> Dict[str, Any]:
++        """Panelize a .kicad_pcb into a production grid (rails, mouse-bites/V-cuts,
++        fiducials, tooling) via KiKit in its dedicated venv (KiCad Python +
++        --system-site-packages + kikit)."""
++        import json as _json
++        import os as _os
++        import subprocess as _sub
++
++        inp = params.get("input")
++        if not inp and self.board:
++            inp = self.board.GetFileName()
++        if not inp or not _os.path.isfile(inp):
++            return {"success": False, "message": "input .kicad_pcb not found",
++                    "errorDetails": f"Provide 'input' or load a board. Got: {inp!r}"}
++        out = params.get("output") or (_os.path.splitext(inp)[0] + "_panel.kicad_pcb")
++        home = _os.path.expanduser("~")
++        venv_py = _os.path.join(home, ".kicad-mcp", "kikit-venv", "Scripts", "python.exe")
++        script = _os.path.join(home, ".kicad-mcp", "kikit_panelize.py")
++        if not _os.path.isfile(venv_py) or not _os.path.isfile(script):
++            return {"success": False, "message": "Panelizer not set up",
++                    "errorDetails": (f"Missing {venv_py} or {script}. Create a venv with "
++                                     "`python -m venv --system-site-packages` off KiCad's python "
++                                     "and `pip install kikit`.")}
++        cfg = dict(params)
++        cfg["input"] = inp
++        cfg["output"] = out
++        try:
++            r = _sub.run([venv_py, script, _json.dumps(cfg)], capture_output=True, text=True,
++                         timeout=int(params.get("timeoutSec", 300)))
++        except _sub.TimeoutExpired:
++            return {"success": False, "message": "Panelize timed out"}
++        # KiKit floods stderr with harmless wx 'duplicate image handler' lines — parse stdout.
++        txt = (r.stdout or "").strip()
++        for line in reversed(txt.splitlines()):
++            line = line.strip()
++            if line.startswith("{"):
++                try:
++                    return _json.loads(line)
++                except Exception:
++                    pass
++        return {"success": False, "message": "Panelize failed",
++                "errorDetails": (r.stderr or txt or "no output")[-600:]}
++
+     def _update_command_handlers(self) -> None:
+         """Update board reference in all command handlers"""
+         logger.debug("Updating board reference in command handlers")
+diff --git a/src/tools/board.ts b/src/tools/board.ts
+index 2738ebc..426dcf0 100644
+--- a/src/tools/board.ts
++++ b/src/tools/board.ts
+@@ -20,6 +20,57 @@ type CommandFunction = (command: string, params: Record<string, unknown>) => Pro
+ export function registerBoardTools(server: McpServer, callKicadScript: CommandFunction): void {
+   logger.info("Registering board management tools");
+ 
++  // ------------------------------------------------------
++  // 3D Render (kicad-cli pcb render) — spot collisions / mechanical fit
++  // ------------------------------------------------------
++  server.tool(
++    "get_board_3d_view",
++    "Render the PCB in 3D to a PNG/JPG (via kicad-cli pcb render). Catches component collisions, connector overhang, and mechanical fit a flat 2D view can't show. responseMode 'inline' (image to Claude) or 'file'.",
++    {
++      pcbPath: z.string().optional().describe("Path to .kicad_pcb (falls back to loaded board)"),
++      side: z
++        .enum(["top", "bottom", "left", "right", "front", "back"])
++        .optional()
++        .describe("View side (default top)"),
++      rotate: z.string().optional().describe("Rotate 'X,Y,Z' deg, e.g. '-45,0,45' for isometric"),
++      quality: z.enum(["basic", "high"]).optional().describe("basic (fast) or high (raytraced)"),
++      perspective: z.boolean().optional().describe("Perspective projection instead of orthographic"),
++      floor: z.boolean().optional().describe("Enable floor + shadows"),
++      zoom: z.number().optional().describe("Camera zoom (default 1)"),
++      background: z.enum(["default", "transparent", "opaque"]).optional().describe("Image background"),
++      width: z.number().optional().describe("Image width px (default 1600)"),
++      height: z.number().optional().describe("Image height px (default 900)"),
++      format: z.enum(["png", "jpg"]).optional().describe("Output format (default png)"),
++      responseMode: z.enum(["inline", "file"]).optional().describe("inline (default) or file"),
++    },
++    async (args) => {
++      const result = await callKicadScript("get_board_3d_view", args);
++      return { content: [{ type: "text", text: JSON.stringify(result) }] };
++    },
++  );
++
++  // ------------------------------------------------------
++  // Remove Layer Tool (reduce copper stackup, e.g. 4 -> 2)
++  // ------------------------------------------------------
++  server.tool(
++    "remove_layer",
++    "Reduce the copper stackup to copperLayerCount (even, >=2). Use 2 to convert a 4-layer board back to 2 layers. Auto-saved. Replaces hand-editing the layer table.",
++    {
++      copperLayerCount: z.number().describe("Target copper layer count, e.g. 2"),
++    },
++    async (args) => {
++      const result = await callKicadScript("remove_layer", args);
++      return {
++        content: [
++          {
++            type: "text",
++            text: JSON.stringify(result),
++          },
++        ],
++      };
++    },
++  );
++
+   // ------------------------------------------------------
+   // Set Board Size Tool
+   // ------------------------------------------------------
+@@ -522,8 +573,14 @@ export function registerBoardTools(server: McpServer, callKicadScript: CommandFu
+         .describe(
+           '"inline" (default): image returned directly; "file": written to disk, filePath returned',
+         ),
++      region: z
++        .array(z.number())
++        .optional()
++        .describe(
++          "Crop+zoom to a board region [x1,y1,x2,y2] in mm (board coords). Fills the output at full resolution — inspect a pad cluster without hand-cropping a PDF.",
++        ),
+     },
+-    async ({ pcbPath, layers, width, height, format, responseMode }) => {
++    async ({ pcbPath, layers, width, height, format, responseMode, region }) => {
+       logger.debug("Getting 2D board view");
+       const result = await callKicadScript("get_board_2d_view", {
+         pcbPath,
+@@ -532,6 +589,7 @@ export function registerBoardTools(server: McpServer, callKicadScript: CommandFu
+         height,
+         format,
+         responseMode,
++        region,
+       });
+ 
+       if (result.success) {
+diff --git a/src/tools/component.ts b/src/tools/component.ts
+index d3737bc..8ea210e 100644
+--- a/src/tools/component.ts
++++ b/src/tools/component.ts
+@@ -16,6 +16,21 @@ type CommandFunction = (command: string, params: Record<string, unknown>) => Pro
+  * @param callKicadScript Function to call KiCAD script commands
+  */
+ export function registerComponentTools(server: McpServer, callKicadScript: CommandFunction): void {
++  // Silkscreen cleanup: move refdes above each part (reduces silk-over-pad).
++  server.tool(
++    "autoplace_silkscreen",
++    "Move each footprint's reference designator to a clean offset above the part (reduces silk-over-pad, a top DFM rejection reason). Optional text height / refs filter. Heuristic cleanup — run run_dfm after. Auto-saved.",
++    {
++      gapMm: z.number().optional().describe("Gap above the part's bounding box, mm (default 0.5)"),
++      textHeightMm: z.number().optional().describe("Set refdes text height mm (optional)"),
++      refs: z.array(z.string()).optional().describe("Only these references (default: all)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("autoplace_silkscreen", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
+   logger.info("Registering component management tools");
+ 
+   // ------------------------------------------------------
+@@ -651,51 +666,51 @@ export function registerComponentTools(server: McpServer, callKicadScript: Comma
+   // ------------------------------------------------------
+   server.tool(
+     "place_component_array",
+-    "Place a rectangular grid array of identical components on the PCB with configurable row/column spacing.",
++    "Step-and-repeat placement of identical components: a GRID (rows×columns with row/column spacing) or a CIRCULAR/arc pattern (center, radius, angleStep). Grid count defaults to rows×columns.",
+     {
+-      componentId: z.string().describe("Component identifier"),
+-      startPosition: z
+-        .object({
+-          x: z.number(),
+-          y: z.number(),
+-          unit: z.enum(["mm", "inch", "mil"]),
+-        })
+-        .describe("Starting position"),
+-      rows: z.number().describe("Number of rows"),
+-      columns: z.number().describe("Number of columns"),
+-      rowSpacing: z.number().describe("Spacing between rows"),
+-      columnSpacing: z.number().describe("Spacing between columns"),
+-      startReference: z.string().optional().describe("Starting reference (e.g., 'R1')"),
++      componentId: z.string().describe("Component identifier (symbol lib id)"),
++      pattern: z.enum(["grid", "circular"]).optional().describe("Array pattern (default: grid)"),
++      count: z
++        .number()
++        .optional()
++        .describe("Number of parts (grid defaults to rows×columns; required for circular)"),
+       footprint: z.string().optional().describe("Footprint name"),
+       value: z.string().optional().describe("Component value"),
+-      rotation: z.number().optional().describe("Rotation in degrees"),
+-    },
+-    async ({
+-      componentId,
+-      startPosition,
+-      rows,
+-      columns,
+-      rowSpacing,
+-      columnSpacing,
+-      startReference,
+-      footprint,
+-      value,
+-      rotation,
+-    }) => {
+-      logger.debug(`Placing component array: ${rows}x${columns} of ${componentId}`);
+-      const result = await callKicadScript("place_component_array", {
+-        componentId,
+-        startPosition,
+-        rows,
+-        columns,
+-        rowSpacing,
+-        columnSpacing,
+-        startReference,
+-        footprint,
+-        value,
+-        rotation,
+-      });
+-
++      startReference: z
++        .string()
++        .optional()
++        .describe("Starting reference e.g. 'D1' (its prefix is reused, numbered up)"),
++      referencePrefix: z
++        .string()
++        .optional()
++        .describe("Reference prefix e.g. 'D' (alternative to startReference)"),
++      layer: z.string().optional().describe("Placement layer (default F.Cu)"),
++      // --- grid pattern ---
++      startPosition: z
++        .object({ x: z.number(), y: z.number(), unit: z.enum(["mm", "inch", "mil"]) })
++        .optional()
++        .describe("Grid: position of the first component"),
++      rows: z.number().optional().describe("Grid: number of rows"),
++      columns: z.number().optional().describe("Grid: number of columns"),
++      rowSpacing: z.number().optional().describe("Grid: spacing between rows (Y)"),
++      columnSpacing: z.number().optional().describe("Grid: spacing between columns (X)"),
++      rotation: z.number().optional().describe("Grid: component rotation in degrees"),
++      // --- circular pattern ---
++      center: z
++        .object({ x: z.number(), y: z.number(), unit: z.enum(["mm", "inch", "mil"]) })
++        .optional()
++        .describe("Circular: center point"),
++      radius: z.number().optional().describe("Circular: radius in mm"),
++      angleStart: z.number().optional().describe("Circular: starting angle in degrees"),
++      angleStep: z.number().optional().describe("Circular: angle between parts in degrees"),
++      rotationOffset: z
++        .number()
++        .optional()
++        .describe("Circular: per-part rotation offset in degrees"),
++    },
++    async (args) => {
++      logger.debug(`Placing component array: ${JSON.stringify(args)}`);
++      const result = await callKicadScript("place_component_array", args);
+       return {
+         content: [
+           {
+diff --git a/src/tools/design-rules.ts b/src/tools/design-rules.ts
+index 41895ce..c8c19d1 100644
+--- a/src/tools/design-rules.ts
++++ b/src/tools/design-rules.ts
+@@ -21,6 +21,191 @@ type CommandFunction = (command: string, params: Record<string, unknown>) => Pro
+ export function registerDesignRuleTools(server: McpServer, callKicadScript: CommandFunction): void {
+   logger.info("Registering design rule tools");
+ 
++  server.tool(
++    "set_stackup",
++    "Read (and optionally set) board stackup basics: total thickness + copper layer count, and report the effective outer-layer dielectric height for microstrip impedance. NOTE: detailed per-dielectric stackup isn't exposed to Python (edit in GUI).",
++    {
++      boardThicknessMm: z.number().optional().describe("Set total board thickness mm (e.g. 1.6)"),
++      copperLayerCount: z.number().optional().describe("Set copper layer count (2, 4, ...)"),
++      copperOz: z.number().optional().describe("Copper weight oz for the dielectric-height estimate (default 1.0)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("set_stackup", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "audit_decoupling",
++    "Heuristic power-integrity lint: for each IC power net, is there a decoupling cap (cap-to-GND on that net) within maxDistanceMm of an IC pad? Flags undecoupled power nets. Heuristic (net-name + geometry) — verify against the schematic.",
++    {
++      maxDistanceMm: z.number().optional().describe("Max cap-to-pin distance to count as decoupled (default 5)"),
++      minIcPins: z.number().optional().describe("Min pad count to treat a footprint as an IC (default 4)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("audit_decoupling", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "run_dfm",
++    "Design-for-manufacturing check against FAB limits (defaults = JLCPCB economy 2-layer). Complements run_drc (your board's own rules) by checking hard fab limits: min trace, min drill, min via, annular ring, hole-to-hole, copper-to-edge. Returns violations grouped by rule.",
++    {
++      minTraceMm: z.number().optional().describe("Min trace width mm (default 0.127)"),
++      minDrillMm: z.number().optional().describe("Min drill mm (default 0.2)"),
++      minViaDiaMm: z.number().optional().describe("Min via pad diameter mm (default 0.5)"),
++      minAnnularMm: z.number().optional().describe("Min annular ring mm (default 0.15)"),
++      minHoleToHoleMm: z.number().optional().describe("Min hole-to-hole mm (default 0.254)"),
++      minEdgeClearanceMm: z.number().optional().describe("Min copper-to-edge mm (default 0.3)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("run_dfm", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "estimate_cost",
++    "Rough manufacturing cost: PCB fab + SMT assembly + parts. Parts priced from the local JLCPCB DB at the requested qty tier (Basic parts = no per-part setup fee, Extended = fee). A planning estimate, NOT a quote. All rates overridable.",
++    {
++      quantity: z.number().optional().describe("Board quantity (default 5)"),
++      pcbBaseUsd: z.number().optional().describe("Base PCB fab cost for ~5 small boards (default 2)"),
++      assemblySetupUsd: z.number().optional().describe("One-time assembly setup (default 8)"),
++      extendedPartFeeUsd: z.number().optional().describe("Fee per unique Extended part (default 3)"),
++      perJointUsd: z.number().optional().describe("Cost per solder joint (default 0.0017)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("estimate_cost", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "calc_trace_width",
++    "IPC-2221 minimum trace width for a target current (board-independent). Returns width in mm & mils. Approximate — derate for long runs/vias/ambient.",
++    {
++      current: z.number().describe("Target current in amps"),
++      tempRise: z.number().optional().describe("Allowed temperature rise °C (default 10)"),
++      copperOz: z.number().optional().describe("Copper weight in oz (default 1.0)"),
++      layer: z.enum(["external", "internal"]).optional().describe("Copper layer (default external)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("calc_trace_width", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "calc_impedance",
++    "Approximate controlled-impedance: single-ended microstrip or stripline, plus differential if edge-to-edge spacing given. FR4 er≈4.3. Closed-form approximation — use a field solver for tight tolerances.",
++    {
++      type: z.enum(["microstrip", "stripline"]).optional().describe("Geometry (default microstrip)"),
++      traceWidth: z.number().describe("Trace width in mm"),
++      dielectricHeight: z.number().describe("Dielectric height to reference plane in mm"),
++      traceThickness: z.number().optional().describe("Copper thickness mm (default 0.035 = 1oz)"),
++      er: z.number().optional().describe("Dielectric constant (default 4.3 FR4)"),
++      spacing: z.number().optional().describe("Diff-pair edge-to-edge spacing mm (returns Zdiff)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("calc_impedance", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "get_free_space",
++    "Keepout-aware free-space map: over a region [x1,y1,x2,y2] mm, returns grid points where a pad/via of probeDiameter fits clear of other-net copper AND holes on the given layer. Use to place power-injection pads without probing.",
++    {
++      region: z.array(z.number()).describe("[x1,y1,x2,y2] in mm (board coords)"),
++      layer: z.string().optional().describe("Copper layer (default F.Cu)"),
++      gridMm: z
++        .number()
++        .optional()
++        .describe("Grid step in mm (default 1.0; finer = slower, capped at 4000 points)"),
++      probeDiameter: z
++        .number()
++        .optional()
++        .describe("Diameter of the pad/via you want to place, mm (default 0.6)"),
++      net: z.string().optional().describe("If set, same-net copper is allowed (holes still block)"),
++      clearance: z.number().optional().describe("Required clearance mm (default: board minimum)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("get_free_space", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  // ------------------------------------------------------
++  // Routing pre-flight + completeness oracles (AI routing aids)
++  // ------------------------------------------------------
++  server.tool(
++    "check_route_path",
++    "Pre-flight a proposed trace WITHOUT drawing it: does a segment of the given width on the given layer collide with existing copper of OTHER nets? Returns collides + offenders + nearest gap. Run this before route_trace to avoid fine-pitch shorts.",
++    {
++      start: z
++        .object({ x: z.number(), y: z.number(), unit: z.enum(["mm", "mil", "inch"]).optional() })
++        .describe("Segment start point"),
++      end: z
++        .object({ x: z.number(), y: z.number(), unit: z.enum(["mm", "mil", "inch"]).optional() })
++        .describe("Segment end point"),
++      layer: z.string().optional().describe("Copper layer, e.g. F.Cu / B.Cu (default F.Cu)"),
++      width: z.number().optional().describe("Proposed trace width in mm (default 0.25)"),
++      net: z
++        .string()
++        .optional()
++        .describe("Net of the proposed trace; items on this net are ignored (same-net is fine)"),
++      clearance: z
++        .number()
++        .optional()
++        .describe("Required clearance in mm (default: board minimum clearance)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("check_route_path", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "can_place_via",
++    "Pre-flight a via at (x,y) WITHOUT placing it: is it clear of other-net copper on every layer AND of any hole (PTH/NPTH pads, mounting pegs)? Returns canPlace + blockers + nearest gap.",
++    {
++      x: z.number().describe("Via center X"),
++      y: z.number().describe("Via center Y"),
++      unit: z.enum(["mm", "mil", "inch"]).optional().describe("Coordinate unit (default mm)"),
++      diameter: z.number().optional().describe("Via diameter in mm (default 0.6)"),
++      drill: z.number().optional().describe("Via drill in mm (optional)"),
++      net: z
++        .string()
++        .optional()
++        .describe("Via net; same-net copper is allowed, but holes still block"),
++      clearance: z
++        .number()
++        .optional()
++        .describe("Required clearance in mm (default: board minimum clearance)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("can_place_via", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "get_unconnected_items",
++    "Routing-completeness oracle: how many connections remain unrouted, accounting for existing tracks AND filled zones (unlike get_ratsnest, which ignores traces). Returns unconnectedCount, fullyRouted, and per-pad items (from kicad-cli DRC unless detail=false).",
++    {
++      detail: z
++        .boolean()
++        .optional()
++        .describe("Include per-pad item list via kicad-cli DRC (default true; false = fast count only)"),
++      timeoutSec: z.number().optional().describe("kicad-cli DRC timeout in seconds (default 300)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("get_unconnected_items", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
+   // ------------------------------------------------------
+   // Set Design Rules Tool
+   // ------------------------------------------------------
+diff --git a/src/tools/freerouting.ts b/src/tools/freerouting.ts
+index 3f97dbd..848cf80 100644
+--- a/src/tools/freerouting.ts
++++ b/src/tools/freerouting.ts
+@@ -79,6 +79,12 @@ export function registerFreeroutingTools(server: McpServer, callKicadScript: Fun
+         .string()
+         .optional()
+         .describe("Output DSN file path (default: same dir as board)"),
++      includeWiring: z
++        .boolean()
++        .optional()
++        .describe(
++          "Keep existing routed tracks in the DSN (default true). Set false before a re-route so Freerouting starts clean instead of ripping up good routing (4->17 unrouted on NanoV1).",
++        ),
+     },
+     async (args: any) => {
+       const result = await callKicadScript("export_dsn", args);
+diff --git a/src/tools/pcb-import.ts b/src/tools/pcb-import.ts
+index 2325e20..9e6889b 100644
+--- a/src/tools/pcb-import.ts
++++ b/src/tools/pcb-import.ts
+@@ -2,6 +2,63 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+ import { z } from "zod";
+ 
+ export function registerPcbImportTools(server: McpServer, callKicadScript: Function) {
++  // Diff two board revisions.
++  server.tool(
++    "diff_boards",
++    "Compare two .kicad_pcb revisions: added / removed / moved / changed footprints (by reference), plus footprint/track/net counts. Read-only.",
++    {
++      boardA: z.string().describe("Path to the older/base .kicad_pcb"),
++      boardB: z.string().describe("Path to the newer .kicad_pcb"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("diff_boards", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  // Panelize a board into a production grid via KiKit.
++  server.tool(
++    "panelize_board",
++    "Panelize a .kicad_pcb into a production panel (grid of rows×cols) with rails, mouse-bites or V-cuts, fiducials and tooling holes, via KiKit. Writes a new *_panel.kicad_pcb. Requires the kikit venv at ~/.kicad-mcp/kikit-venv.",
++    {
++      input: z.string().optional().describe("Path to the .kicad_pcb (falls back to loaded board)"),
++      output: z.string().optional().describe("Output panel path (default <board>_panel.kicad_pcb)"),
++      rows: z.number().optional().describe("Grid rows (default 2)"),
++      cols: z.number().optional().describe("Grid columns (default 2)"),
++      hspace: z.string().optional().describe("Horizontal gap between boards, e.g. '3mm'"),
++      vspace: z.string().optional().describe("Vertical gap between boards, e.g. '3mm'"),
++      cut: z.enum(["mousebites", "vcuts", "none"]).optional().describe("Join/cut method (default mousebites)"),
++      framing: z
++        .enum(["railstb", "railslr", "frame", "tightframe", "none"])
++        .optional()
++        .describe("Frame/rails style (default railstb)"),
++      frameWidth: z.string().optional().describe("Frame/rail width, e.g. '5mm'"),
++      tabWidth: z.string().optional().describe("Tab width, e.g. '3mm'"),
++      fiducials: z.boolean().optional().describe("Add 3 fiducials to the frame"),
++      tooling: z.boolean().optional().describe("Add 3 tooling holes to the frame"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("panelize_board", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  // Measure a Gerber+drill folder into geometry (pads/holes/outline/pitch), in mm.
++  server.tool(
++    "import_gerber",
++    "Measure a folder of Gerber (RS-274X) + Excellon drill files into geometry JSON — pad centers & sizes, hole positions & diameters, board outline, and measured min pad spacing — all in mm. Use to rebuild a PCB from fab outputs with CORRECT pitch instead of guessing. NOTE: Gerbers carry no component refdes/values/footprints/nets, so this is measured geometry only, NOT a netlisted editable board. Requires the gerbonara venv at ~/.kicad-mcp/gerber-venv.",
++    {
++      gerberDir: z
++        .string()
++        .describe("Absolute path to a folder containing the Gerber files + Excellon .drl"),
++      timeoutSec: z.number().optional().describe("Subprocess timeout in seconds (default 120)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("import_gerber", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
+   server.tool(
+     "import_pcb",
+     "Import a vendor PCB file (PADS, Altium, Eagle, CADSTAR, Fabmaster, P-CAD, SolidWorks PCB, " +
+diff --git a/src/tools/routing.ts b/src/tools/routing.ts
+index bc24952..2e2be4c 100644
+--- a/src/tools/routing.ts
++++ b/src/tools/routing.ts
+@@ -6,6 +6,93 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+ import { z } from "zod";
+ 
+ export function registerRoutingTools(server: McpServer, callKicadScript: Function) {
++  // Delete copper pour zone(s) — replaces hand-editing the .kicad_pcb
++  server.tool(
++    "delete_zone",
++    "Delete copper pour zone(s), selected by id (UUID), index (from query_zones order), net (all zones on that net), or all=true. Auto-saved. Replaces hand-editing the .kicad_pcb.",
++    {
++      id: z.string().optional().describe("Zone UUID"),
++      index: z.number().optional().describe("Zone index in query_zones order"),
++      net: z.string().optional().describe("Delete all zones on this net"),
++      all: z.boolean().optional().describe("Delete every zone on the board"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("delete_zone", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  // Chain N components in order (e.g. addressable-LED strip DOUT->DIN)
++  server.tool(
++    "chain_components",
++    "Chain N components in order: refs[i].fromPad -> refs[i+1].toPad, one net per link. Collapses thousands of batch_connect entries (e.g. an LED strip: pass refs in serpentine order, fromPad='DOUT', toPad='DIN'). Order is the caller's. Auto-saved.",
++    {
++      refs: z
++        .array(z.string())
++        .describe("Component references in chain order, e.g. ['D1','D2','D3',...]"),
++      fromPad: z.string().describe("Output pad name on each part, e.g. 'DOUT'"),
++      toPad: z.string().describe("Input pad name on the next part, e.g. 'DIN'"),
++      netPrefix: z.string().optional().describe("Net-name prefix for the link nets (default 'CHAIN')"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("chain_components", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "highlight_net",
++    "Return a net's copper geometry (track segments, vias, pads) + bounding box + total length, so you can see where a signal goes. Pass the returned bbox to get_board_2d_view(region=bbox) for a visual. Read-only.",
++    {
++      net: z.string().describe("Net name to inspect"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("highlight_net", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "get_trace_length",
++    "Report routed copper length (mm) per net — sum of track/via segments. Read-only. Pass 'nets' to filter, else all nets with copper. Use for length-matching.",
++    {
++      nets: z.array(z.string()).optional().describe("Net names to report (omit for all routed nets)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("get_trace_length", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "match_lengths",
++    "Compare a group of nets against the longest (or a target) and report how much each must grow to match within tolerance. Report-only — grow short nets (meanders) or re-route; does not auto-insert meanders.",
++    {
++      nets: z.array(z.string()).describe("Net names to length-match (>=2)"),
++      targetMm: z.number().optional().describe("Target length mm (default: the longest net)"),
++      toleranceMm: z.number().optional().describe("Match tolerance mm (default 0.1)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("match_lengths", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
++  server.tool(
++    "add_test_points",
++    "Place a test via on each requested net (a probeable point) near an existing pad of that net. Run run_drc afterward to confirm clearances. Auto-saved.",
++    {
++      nets: z.array(z.string()).describe("Net names to add test points to"),
++      testOffsetMm: z.number().optional().describe("Offset from the reference pad, mm (default 2.5)"),
++      diameter: z.number().optional().describe("Test via diameter mm (default 0.9)"),
++      drill: z.number().optional().describe("Test via drill mm (default 0.4)"),
++    },
++    async (args: any) => {
++      const result = await callKicadScript("add_test_points", args);
++      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
++    },
++  );
++
+   // Add net tool
+   server.tool(
+     "add_net",

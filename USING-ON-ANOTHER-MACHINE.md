@@ -102,6 +102,7 @@ how you work, and what is still open.
 | Elmer and ngspice method | `docs/SIMULATION.md` |
 | the verification plan | `docs/VERIFICATION.md` |
 | **every program, MCP and connector** | **`docs/TOOLS.md`** |
+| **exact MCP clone/patch/build steps** | **`docs/MCP-INSTALL-EXACT.md`** |
 | 94 traps already hit | `docs/memory/` |
 
 ---

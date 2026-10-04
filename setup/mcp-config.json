@@ -56,20 +56,17 @@
         "<HOME>\\.mcp-launchers\\roblox-studio.bat"
       ],
       "_comment": "CityDefense game project, not GEM. Remove if you only do hardware."
-    },
-    "_autodesk_fusion_TEMPLATE": {
-      "_comment": "NOT ACTIVE. Fusion's MCP server disconnected while this repo was built, so no working definition was captured. Install the Fusion MCP add-in, read the command it registers, put it here, and rename this key to 'Autodesk_Fusion'. Fusion MUST be running before Claude starts.",
-      "command": "<fill in from the Fusion MCP add-in>",
-      "args": []
     }
   },
   "_notes": {
-    "autodesk_fusion": "Fusion 360 must be RUNNING with the MCP add-in enabled BEFORE Claude starts, or the server will not connect. Every enclosure in GEM_Cases.zip was built through it. Add its entry here once installed - see docs/MCP-SETUP.md.",
+    "autodesk_fusion": "Fusion is a Claude Desktop EXTENSION (ant.dir.gh.autodesk.fusion-mcp), NOT an entry in this file. Install it from Claude Desktop -> Settings -> Extensions, then start Fusion 360 and leave it running. A hand-written entry here will not work because the extension allocates its own port. See docs/MCP-INSTALL-EXACT.md.",
     "github": "Needs OAuth. Run 'gh auth login', or authorise the connector in claude.ai settings. An assistant cannot do this for you.",
     "paths": "<HOME> is rewritten for this machine by setup/fix-mcp-paths.py",
     "install": "python setup/fix-mcp-paths.py          (dry run, checks every path)\npython setup/fix-mcp-paths.py --write  (back up and install)",
     "complete_inventory": "docs/TOOLS.md lists EVERY program, MCP server, OAuth connector and skill - including the ones not in this file because they are built into Claude or need you to sign in.",
     "built_in_no_config": "Claude Browser, Claude in Chrome, computer-use, terminal, visualize, mcp-registry and scheduled-tasks ship with Claude. Nothing to configure.",
-    "oauth_connectors": "GitHub, Figma, Gmail, Semrush, Notion, Slack, Linear, Canva, BigQuery, Amplitude, Atlassian, Hex, Intercom, Asana, Datadog, PagerDuty, HubSpot, Klaviyo, Ahrefs, Similarweb, Supermetrics - sign in via claude.ai connector settings or /mcp. An assistant cannot do this for you."
+    "oauth_connectors": "GitHub, Figma, Gmail, Semrush, Notion, Slack, Linear, Canva, BigQuery, Amplitude, Atlassian, Hex, Intercom, Asana, Datadog, PagerDuty, HubSpot, Klaviyo, Ahrefs, Similarweb, Supermetrics - sign in via claude.ai connector settings or /mcp. An assistant cannot do this for you.",
+    "mixelpixx_is_patched": "The kicad-mixelpixx server is MODIFIED: 13 files, +2032 lines, adding 23 tools (get_unconnected_items, run_dfm, can_place_via, calc_trace_width, import_gerber, diff_boards ...). setup/install-windows.ps1 clones commit d35dd01 and applies setup/kicad-mcp-patches/mixelpixx-custom-tools.patch. Without it those tools do not exist.",
+    "two_config_files": "Claude Desktop reads %APPDATA%/Claude/claude_desktop_config.json; Claude Code reads ~/.claude.json. They are separate and can drift."
   }
 }

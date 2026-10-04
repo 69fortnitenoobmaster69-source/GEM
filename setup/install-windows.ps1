@@ -99,28 +99,65 @@ else {
 }
 
 if (-not $SkipMcp) {
-    Head "MCP servers"
+    Head "MCP servers (pinned commits - the custom-tools patch needs them)"
     $root = "$HOME\kicad-mcp-servers"
     if (-not (Test-Path $root) -and -not $DryRun) { New-Item -ItemType Directory $root -Force | Out-Null }
-    $repos = @{
-        "mixelpixx__KiCAD-MCP-Server"  = "https://github.com/mixelpixx/KiCAD-MCP-Server"
-        "MJP-Sys__kicad-mcp-server"    = "https://github.com/MJP-Sys/kicad-mcp-server"
-        "Seeed-Studio__kicad-mcp-server" = "https://github.com/Seeed-Studio/kicad-mcp-server"
-    }
-    foreach ($k in $repos.Keys) {
-        $p = Join-Path $root $k
-        if (Test-Path $p) { Say "$k already cloned" ; continue }
-        if ($DryRun) { Say "WOULD clone $k" ; continue }
-        git clone --depth 1 $repos[$k] $p
-        if (Test-Path "$p\package.json") {
-            Push-Location $p; npm install; npm run build 2>$null; Pop-Location
+    $patchDir = Join-Path $PSScriptRoot "kicad-mcp-patches"
+
+    $servers = @(
+        @{ dir="mixelpixx__KiCAD-MCP-Server";   url="https://github.com/mixelpixx/KiCAD-MCP-Server";     commit="d35dd01342c2ee6adbcd4522c60e0a8ac339f35f"; node=$true; patch=$true },
+        @{ dir="MJP-Sys__kicad-mcp-server";     url="https://github.com/MJP-Sys/kicad-mcp-server";       commit="1647c28"; node=$true; patch=$false },
+        @{ dir="Seeed-Studio__kicad-mcp-server";url="https://github.com/Seeed-Studio/kicad-mcp-server";  commit="1adf313"; node=$false; patch=$false }
+    )
+
+    foreach ($s in $servers) {
+        $p = Join-Path $root $s.dir
+        if (Test-Path $p) { Say "$($s.dir) already present - skipping" ; continue }
+        if ($DryRun) { Say "WOULD clone $($s.dir) at $($s.commit)" ; continue }
+
+        git clone $s.url $p
+        Push-Location $p
+        git checkout $s.commit 2>$null
+
+        if ($s.patch) {
+            $pf = Join-Path $patchDir "mixelpixx-custom-tools.patch"
+            if (Test-Path $pf) {
+                git apply --whitespace=nowarn $pf
+                if ($LASTEXITCODE -eq 0) {
+                    Say "applied the 23 custom tools (2032 lines)"
+                } else {
+                    Write-Host "  PATCH FAILED - trying a 3-way merge" -ForegroundColor Yellow
+                    git apply -3 --whitespace=nowarn $pf
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "  STILL FAILED. get_unconnected_items, run_dfm, can_place_via" -ForegroundColor Red
+                        Write-Host "  and 20 other tools will be MISSING. See docs/MCP-INSTALL-EXACT.md" -ForegroundColor Red
+                    }
+                }
+            } else { Write-Host "  patch file not found at $pf" -ForegroundColor Red }
         }
-        Say "cloned $k"
+
+        if ($s.node) {
+            npm install
+            npm run build 2>$null
+            # this server imports its Python deps from its OWN python\ folder
+            if (Test-Path "pythonequirements.txt") {
+                python -m pip install --target python -r pythonequirements.txt | Out-Null
+            }
+            python -m pip install --target python pymupdf pynng kicad-python jsonschema `
+                                                  pydantic requests python-dotenv protobuf sexpdata | Out-Null
+            Say "vendored the Python deps into python\"
+        } else {
+            python -m venv .venv
+            & ".venv\Scripts\python.exe" -m pip install -e . | Out-Null
+        }
+        Pop-Location
+        Say "installed $($s.dir)"
     }
-    Write-Host ""
-    Write-Host "  NOTE: the mixelpixx server in the original setup carries LOCAL" -ForegroundColor Yellow
-    Write-Host "  modifications (custom tools) that a fresh clone does NOT have." -ForegroundColor Yellow
-    Write-Host "  See docs/MCP-SETUP.md and docs/KICAD_AI_GUIDE.md." -ForegroundColor Yellow
+
+    Head "Autodesk Fusion - EXTENSION, not a config entry"
+    Say "Claude Desktop -> Settings -> Extensions -> search 'Autodesk Fusion' -> install + enable"
+    Say "then install Fusion 360 and LEAVE IT RUNNING before starting Claude"
+    Say "a hand-written claude_desktop_config.json entry will NOT work - see docs/MCP-INSTALL-EXACT.md"
 }
 
 Head "MCP config"
