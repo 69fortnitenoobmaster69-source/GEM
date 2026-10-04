@@ -13,8 +13,16 @@ and will spend more. **Nothing here is a toy.**
    hand-rolling geometry.
 4. **`memory/MEMORY.md`** — the index of 94 hard-won notes. Skim the index, then
    read any note whose title touches what you are about to do.
-5. **`../deliverables/00-SYSTEM-CHECK.md`** — the engineering record. Any
+5. **`system/SYSTEM-OVERVIEW.md`** — how the three boards, the firmware and the
+   app fit together. Then the file for whatever you are touching:
+   `LED-PANEL.md`, `CONTROLLER-BOARD.md`, `BATTERY-BOARD.md`, `FIRMWARE.md`,
+   `APP.md`.
+6. **`../deliverables/00-SYSTEM-CHECK.md`** — the engineering record. Any
    question starting "why is it like this" is answered in here.
+
+**`product/PRODUCT-HISTORY.md` is history, not specification.** It explains why
+this product exists. Its numbers describe an earlier prototype and are obsolete
+on purpose — never build from it.
 
 ## The five notes to read before touching anything
 
