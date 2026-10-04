@@ -5,3 +5,5 @@
 *.kicad_pcb text eol=lf
 *.kicad_sch text eol=lf
 *.md    text eol=lf
+*.patch -text
+setup/kicad-mcp-patches/* -text
